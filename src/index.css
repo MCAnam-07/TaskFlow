@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-navy: #16324F;
+  --color-deep-navy: #102D46;
+  --color-teal: #20A88A;
+  --color-soft-teal: #DFF5EF;
+  --color-amber: #F4B942;
+  --color-surface: #FFFFFF;
+  --color-canvas: #F4F6F8;
+
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-fg);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-fg);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-fg);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-fg);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-fg);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-fg);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-fg);
+  --color-border: var(--border-color);
+  --color-input: var(--input-color);
+  --color-ring: var(--ring-color);
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.125rem;
+}
+
+:root {
+  --bg: #F4F6F8;
+  --fg: #102D46;
+  --card: #FFFFFF;
+  --card-fg: #102D46;
+  --popover: #FFFFFF;
+  --popover-fg: #102D46;
+  --primary: #16324F;
+  --primary-fg: #FFFFFF;
+  --secondary: #DFF5EF;
+  --secondary-fg: #102D46;
+  --muted: #E9EEF3;
+  --muted-fg: #52677D;
+  --accent: #20A88A;
+  --accent-fg: #FFFFFF;
+  --destructive: #DC2626;
+  --destructive-fg: #FFFFFF;
+  --border-color: #DCE3EA;
+  --input-color: #CBD5E1;
+  --ring-color: #20A88A;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0B1927;
+  --fg: #F1F5F9;
+  --card: #102438;
+  --card-fg: #F1F5F9;
+  --popover: #102438;
+  --popover-fg: #F1F5F9;
+  --primary: #20A88A;
+  --primary-fg: #081822;
+  --secondary: #16324F;
+  --secondary-fg: #DFF5EF;
+  --muted: #162E46;
+  --muted-fg: #9FB3C8;
+  --accent: #20A88A;
+  --accent-fg: #081822;
+  --destructive: #EF4444;
+  --destructive-fg: #FFFFFF;
+  --border-color: #1F3B57;
+  --input-color: #264869;
+  --ring-color: #20A88A;
+  color-scheme: dark;
+}
+
+* {
+  border-color: var(--border-color);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  font-family: var(--font-sans);
+  background-color: var(--bg);
+  color: var(--fg);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(82, 103, 125, 0.35);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(82, 103, 125, 0.55);
+}
+
+/* Focus ring accessibility */
+:focus-visible {
+  outline: 2px solid var(--ring-color);
+  outline-offset: 2px;
+}

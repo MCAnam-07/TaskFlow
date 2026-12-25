@@ -1,0 +1,40 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build outputs
+dist
+dist-ssr
+*.local
+
+# Testing
+coverage
+playwright-report
+test-results
+
+# Capacitor & Android generated artifacts
+android/.gradle
+android/build
+android/app/build
+android/local.properties
+android/captures
+*.keystore
+*.jks
+
+# License private keys (NEVER commit private keys!)
+*.private.pem
+*.private.jwk
+tools/license-issuer/keys/*.private.*
+
+# Editor & OS
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.log

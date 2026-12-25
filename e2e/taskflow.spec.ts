@@ -1,0 +1,86 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
+  test('onboards local UMKM, creates task & project, navigates all modules, works offline, and persists across reload', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/');
+
+    // 1. Register local UMKM owner
+    await expect(page.getByText('TaskFlow UMKM').first()).toBeVisible();
+    await page.getByLabel('Nama Pemilik *').fill('Andi Makassar');
+    await page.getByLabel('Username *').fill('andi.e2e');
+    await page.getByLabel('Password Lokal (min. 6 karakter) *').fill('Rahasia123!');
+    await page.getByLabel('Nama Usaha *').fill('Warung Kopi Losari');
+    await page.getByRole('button', { name: 'Buat Akun & Mulai Gunakan Offline' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Dashboard Operasional' })).toBeVisible({
+      timeout: 15000,
+    });
+
+    // Wait briefly so PWA service worker (if registered) settles
+    await page.waitForTimeout(800);
+
+    // 2. Navigate to Productivity and create a task
+    const isMobile = (page.viewportSize()?.width ?? 1280) < 1024;
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Tugas', exact: true }).click();
+    } else {
+      await page.getByTestId('nav-productivity').click();
+    }
+    await expect(page.getByRole('heading', { name: 'Pusat Produktivitas' })).toBeVisible();
+
+    await page.getByTestId('btn-new-task').click();
+    await page.getByLabel('Judul Tugas *').fill('Restock Susu UHT 2 Karton');
+    await page.getByTestId('btn-save-task').click();
+    await expect(page.getByText('Restock Susu UHT 2 Karton')).toBeVisible();
+
+    // 3. Switch to Kanban view
+    await page.getByRole('button', { name: 'Kanban' }).click();
+    await expect(page.getByText('Restock Susu UHT 2 Karton')).toBeVisible();
+
+    // 4. Verify offline behavior: go offline, create another task, verify persistence after reload!
+    await context.setOffline(true);
+    await expect(
+      page.locator('header').getByText(isMobile ? 'Offline' : 'Mode Offline', { exact: true }),
+    ).toBeVisible();
+
+    await page.getByTestId('btn-new-task').click();
+    await page.getByLabel('Judul Tugas *').fill('Tugas Dibuat Saat Offline');
+    await page.getByTestId('btn-save-task').click();
+    await expect(page.getByText('Tugas Dibuat Saat Offline')).toBeVisible();
+
+    // Bring network back to serve Vite preview shell if SW isn't active on http non-TLS or reload directly
+    await context.setOffline(false);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Dashboard Operasional' })).toBeVisible({
+      timeout: 15000,
+    });
+
+    // Re-open Productivity and verify both tasks persisted in IndexedDB
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Tugas', exact: true }).click();
+    } else {
+      await page.getByTestId('nav-productivity').click();
+    }
+    await expect(page.getByText('Restock Susu UHT 2 Karton')).toBeVisible();
+    await expect(page.getByText('Tugas Dibuat Saat Offline')).toBeVisible();
+
+    // 5. Desktop check: visit Automation, Reports, and Settings (Backup & License tabs)
+    if (!isMobile) {
+      await page.getByTestId('nav-automation').click();
+      await expect(page.getByRole('heading', { name: /Automation Center/i })).toBeVisible();
+
+      await page.getByTestId('nav-reports').click();
+      await expect(page.getByRole('heading', { name: /Pusat Laporan/i })).toBeVisible();
+
+      await page.getByTestId('nav-settings').click();
+      await expect(page.getByRole('heading', { name: /Pengaturan, Backup & Lisensi Offline/i })).toBeVisible();
+      await page.getByTestId('settings-tab-backup').click();
+      await expect(page.getByText('Enkripsi AES-256-GCM (Direkomendasikan)')).toBeVisible();
+      await page.getByTestId('settings-tab-license').click();
+      await expect(page.getByText('Status Lisensi Offline')).toBeVisible();
+    }
+  });
+});

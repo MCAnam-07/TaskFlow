@@ -9,6 +9,8 @@
  *     --tier business \
  *     --name "Toko Maju Jaya" \
  *     --email "owner@tokomaju.id" \
+ *     --device-ids "TFDEV-A1B2-C3D4-E5F6" \
+ *     --device-keys "TFKEY-9F8E-7D6C-5B4A" \
  *     --days 365 \
  *     --out license-toko-maju.tflowlic.json
  */
@@ -31,11 +33,21 @@ function getArg(flag, fallback = null) {
   return fallback;
 }
 
+function parseList(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+}
+
 const privateKeyPath = getArg('--private-key');
 const tier = getArg('--tier', 'business');
 const licenseeName = getArg('--name', 'Pemilik UMKM');
 const licenseeEmail = getArg('--email', 'owner@umkm.id');
 const daysArg = getArg('--days', '365');
+const deviceIds = parseList(getArg('--device-ids', ''));
+const deviceKeys = parseList(getArg('--device-keys', ''));
 const outFile = getArg('--out', `taskflow-${tier}-${Date.now()}.tflowlic.json`);
 
 if (!privateKeyPath || !fs.existsSync(privateKeyPath)) {
@@ -80,6 +92,8 @@ const payload = {
   issued_at: issuedAt,
   expires_at: expiresAt,
   transfer_policy: 'Nonaktifkan perangkat lama di menu Lisensi sebelum mengaktifkan di perangkat baru.',
+  ...(deviceIds.length > 0 ? { allowed_device_ids: deviceIds } : {}),
+  ...(deviceKeys.length > 0 ? { allowed_device_keys: deviceKeys } : {}),
 };
 
 const canonical = canonicalJsonStringify(payload);
@@ -98,4 +112,6 @@ const licenseFile = {
 
 fs.writeFileSync(outFile, JSON.stringify(licenseFile, null, 2));
 console.log(`Lisensi offline berhasil diterbitkan: ${outFile}`);
-console.log(`License ID: ${payload.license_id} | Tier: ${tier} | Berlaku hingga: ${expiresAt ?? 'Selamanya'}`);
+console.log(
+  `License ID: ${payload.license_id} | Tier: ${tier} | Devices: ${deviceIds.length > 0 ? deviceIds.join(',') : 'Universal'} | Berlaku hingga: ${expiresAt ?? 'Selamanya'}`,
+);

@@ -3,7 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createAppContainer } from '@/app/container';
 import type { ReportType } from '@/application/services/analytics.service';
-import type { SignedLicenseFile, SignedLicensePayload } from '@/application/services/license.service';
+import {
+  decodeDeviceRequestCode,
+  type SignedLicenseFile,
+  type SignedLicensePayload,
+} from '@/application/services/license.service';
 import { IntegrityError, PermissionDeniedError } from '@/domain/errors/domain-errors';
 import { bytesToBase64, canonicalJsonStringify } from '@/infrastructure/crypto/crypto.service';
 import { DexieStorageAdapter } from '@/infrastructure/storage/dexie/dexie-storage.adapter';
@@ -193,6 +197,115 @@ describe('Phase 5 & Security: Backup AES-256-GCM, Restore Preview, Offline Licen
     ).rejects.toThrow(PermissionDeniedError);
 
     await container.storage.close();
+  });
+
+  it('generates distinct per-device ID/Key, round-trips TFREQ code, and enforces Device-Bound offline licenses', async () => {
+    const { privateKey, publicJwk } = await generateEphemeralTestLicenseKeypair();
+
+    // Device A (fresh DB + fresh localStorage)
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const deviceA = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_dev_a_${generateUuid()}`),
+      licensePublicKeyJwk: publicJwk,
+    });
+    const regA = await deviceA.auth.registerOwnerAndBusiness({
+      fullName: 'Budi A',
+      username: 'budi.a',
+      email: 'budi@a.id',
+      phone: '08111',
+      password: 'Password123',
+      businessName: 'Kedai Budi A',
+      businessCategory: 'kuliner',
+      timezone: 'Asia/Makassar',
+    });
+    const ctxA = deviceA.auth.toAuthContext(regA.session);
+    const idA = await deviceA.license.getDeviceIdentity();
+    const idARepeat = await deviceA.license.getDeviceIdentity();
+    expect(idA.deviceId).toMatch(/^TFDEV-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+    expect(idA.deviceKey).toMatch(/^TFKEY-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+    expect(idARepeat.deviceId).toBe(idA.deviceId);
+    expect(idARepeat.deviceKey).toBe(idA.deviceKey);
+
+    // Build & decode TFREQ code from Device A
+    const reqInfo = await deviceA.license.buildDeviceRequestCode(regA.business.name);
+    expect(reqInfo.requestCode.startsWith('TFREQ:')).toBe(true);
+    expect(reqInfo.whatsappMessage).toContain(idA.deviceId);
+    expect(reqInfo.whatsappMessage).toContain(idA.deviceKey);
+    const decoded = decodeDeviceRequestCode(reqInfo.whatsappMessage);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.device_id).toBe(idA.deviceId);
+    expect(decoded?.device_key).toBe(idA.deviceKey);
+    expect(decoded?.business_name).toBe('Kedai Budi A');
+    expect(decoded?.vendor_key_fp).toBe(reqInfo.vendorPublicKeyFingerprint);
+
+    // Device B (separate device with fresh DB + fresh platform preferences)
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const deviceB = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_dev_b_${generateUuid()}`),
+      licensePublicKeyJwk: publicJwk,
+    });
+    const regB = await deviceB.auth.registerOwnerAndBusiness({
+      fullName: 'Siti B',
+      username: 'siti.b',
+      email: 'siti@b.id',
+      phone: '08222',
+      password: 'Password123',
+      businessName: 'Toko Siti B',
+      businessCategory: 'retail',
+      timezone: 'Asia/Makassar',
+    });
+    const ctxB = deviceB.auth.toAuthContext(regB.session);
+    const idB = await deviceB.license.getDeviceIdentity();
+
+    expect(idB.deviceId).toMatch(/^TFDEV-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+    expect(idB.deviceKey).toMatch(/^TFKEY-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+    expect(idB.deviceId).not.toBe(idA.deviceId);
+    expect(idB.deviceKey).not.toBe(idA.deviceKey);
+
+    // Sign a Device-Bound license specifically for Device A
+    const boundPayload: SignedLicensePayload = {
+      license_id: 'TFL-BOUND-A1',
+      product: 'TaskFlow UMKM',
+      tier: 'business',
+      licensee_name: 'Kedai Budi A',
+      licensee_email: 'budi@a.id',
+      max_businesses: 3,
+      max_members: 25,
+      max_devices: 1,
+      issued_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString(),
+      transfer_policy: 'Hubungi penjual untuk pemindahan perangkat.',
+      allowed_device_ids: [idA.deviceId],
+      allowed_device_keys: [idA.deviceKey],
+    };
+    const boundLicJson = await signTestLicense(privateKey, boundPayload);
+
+    // Device A activates cleanly
+    const statusA = await deviceA.license.importAndActivateLicense(ctxA, boundLicJson);
+    expect(statusA.policy.status).toBe('active');
+    expect(statusA.policy.tier).toBe('business');
+    expect(statusA.boundDeviceIds).toEqual([idA.deviceId]);
+    expect(statusA.currentDeviceId).toBe(idA.deviceId);
+    expect(statusA.currentDeviceKey).toBe(idA.deviceKey);
+
+    // Device B MUST be rejected because Device ID does not match allowed_device_ids
+    await expect(
+      deviceB.license.importAndActivateLicense(ctxB, boundLicJson),
+    ).rejects.toThrow(IntegrityError);
+
+    // Device A MUST also reject a license with matching Device ID but mismatched Device Key
+    const wrongKeyPayload: SignedLicensePayload = {
+      ...boundPayload,
+      license_id: 'TFL-BOUND-WRONGKEY',
+      allowed_device_keys: ['TFKEY-0000-0000-0000'],
+    };
+    const wrongKeyLicJson = await signTestLicense(privateKey, wrongKeyPayload);
+    await expect(
+      deviceA.license.importAndActivateLicense(ctxA, wrongKeyLicJson),
+    ).rejects.toThrow(IntegrityError);
+
+    await deviceA.storage.close();
+    await deviceB.storage.close();
   });
 
   it('generates all 10 live reports and produces valid PDF, XLSX, CSV, and JSON outputs', async () => {

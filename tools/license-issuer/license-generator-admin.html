@@ -448,6 +448,13 @@
         Tidak ada data atau kunci privat yang dikirim ke internet maupun disimpan di aplikasi klien.
       </div>
 
+      <div id="app-sync-banner" class="alert alert-info hidden" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
+        <div id="app-sync-text">Memeriksa sinkronisasi Public Key website TaskFlow...</div>
+        <button type="button" class="btn btn-amber hidden" id="btn-sync-app-pubkey-top">
+          Sinkronkan Public Key ke Website TaskFlow
+        </button>
+      </div>
+
       <div class="tabs" role="tablist">
         <button type="button" class="tab-btn active" data-tab="issue" id="tab-btn-issue">
           1. Terbitkan Lisensi Pembeli
@@ -468,13 +475,36 @@
         <div class="grid-2">
           <div class="card">
             <h2>Form Penerbitan Lisensi Pembeli</h2>
-            <p class="desc">Muat kunci privat vendor sekali, lalu isi detail pembeli untuk menghasilkan file <code>.tflowlic.json</code>.</p>
+            <p class="desc">Muat kunci privat vendor sekali, tempel Kode Permintaan (<code>TFREQ:...</code>) dari perangkat pembeli, lalu terbitkan file <code>.tflowlic.json</code>.</p>
 
             <div id="need-key-banner" class="alert alert-amber">
               Muat file <code>taskflow.private.jwk.json</code> Anda terlebih dahulu di bawah ini, atau buat keypair baru di tab <strong>Kunci Vendor</strong>.
               <div style="margin-top: 8px">
                 <input type="file" id="quick-private-key-input" accept=".json,.jwk" />
               </div>
+            </div>
+
+            <div class="alert alert-info" style="background: #f0f9f7; border-color: #99ddd0">
+              <label for="tfreq-input" style="margin-bottom: 4px">
+                Tempel Kode Permintaan Perangkat Pembeli (<code>TFREQ:...</code> atau Pesan WA Pembeli)
+              </label>
+              <p class="desc" style="margin: 0 0 8px">
+                Setiap perangkat pembeli memiliki <strong>ID Perangkat (<code>TFDEV-...</code>)</strong> dan <strong>Device Key (<code>TFKEY-...</code>)</strong> unik. Tempel di sini untuk mengisi otomatis &amp; mengunci lisensi ke perangkat pembeli.
+              </p>
+              <textarea
+                id="tfreq-input"
+                rows="3"
+                placeholder="Tempel kode TFREQ:eyJ2Ijox... atau seluruh pesan WhatsApp dari pembeli"
+              ></textarea>
+              <div class="btn-row" style="margin-top: 8px">
+                <button type="button" class="btn btn-primary" id="btn-parse-tfreq">
+                  Isi Otomatis dari Kode TFREQ
+                </button>
+                <button type="button" class="btn btn-outline" id="btn-clear-tfreq">
+                  Bersihkan
+                </button>
+              </div>
+              <div id="tfreq-status" class="hidden" style="margin-top: 8px; font-size: 12px"></div>
             </div>
 
             <form id="issue-form">
@@ -511,6 +541,33 @@
                     <input type="text" id="license-id" placeholder="TFL-XXXXXXXX" required />
                     <button type="button" class="btn btn-outline" id="btn-regen-id" title="Acak ID baru">Acak</button>
                   </div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="binding-mode">Mode Penguncian Perangkat (Anti-Share)</label>
+                <select id="binding-mode">
+                  <option value="device_bound">Terkunci ke Perangkat Pembeli (ID Perangkat + Device Key Unik)</option>
+                  <option value="universal" selected>Universal / Multi-Perangkat Bebas (Tanpa Penguncian Device)</option>
+                </select>
+              </div>
+
+              <div id="device-binding-fields" class="hidden" style="background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 13px">
+                <div class="field">
+                  <label for="bound-device-ids">ID Perangkat Terdaftar (<code>TFDEV-...</code>) *</label>
+                  <textarea
+                    id="bound-device-ids"
+                    rows="2"
+                    placeholder="TFDEV-XXXX-XXXX-XXXX (pisahkan koma atau baris baru jika >1 perangkat)"
+                  ></textarea>
+                </div>
+                <div class="field" style="margin-bottom: 0">
+                  <label for="bound-device-keys">Device Key Terdaftar (<code>TFKEY-...</code> — opsional, keamanan ganda)</label>
+                  <textarea
+                    id="bound-device-keys"
+                    rows="2"
+                    placeholder="TFKEY-XXXX-XXXX-XXXX (otomatis terisi saat menempel kode TFREQ)"
+                  ></textarea>
                 </div>
               </div>
 
@@ -575,10 +632,11 @@
             <div id="issued-result" class="hidden">
               <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px">
                 <span class="badge badge-teal" id="res-verify-badge">Tanda Tangan ECDSA Terverifikasi</span>
+                <span class="badge badge-amber" id="res-binding-badge">Universal</span>
                 <span class="badge badge-navy" id="res-filename-badge"></span>
               </div>
 
-              <textarea id="issued-json-output" rows="15" readonly></textarea>
+              <textarea id="issued-json-output" rows="16" readonly></textarea>
 
               <div class="btn-row">
                 <button type="button" class="btn btn-primary" id="btn-download-license">
@@ -602,7 +660,7 @@
           <div class="card">
             <h2>Muat atau Buat Pasangan Kunci Vendor</h2>
             <p class="desc">
-              Gunakan <strong>1 pasangan kunci ECDSA P-256</strong> untuk seluruh penjualan Anda agar semua lisensi yang Anda terbitkan cocok dengan aplikasi rilis Anda.
+              Gunakan <strong>1 pasangan kunci ECDSA P-256 (Vendor Seal)</strong> untuk rilis aplikasi Anda. Public Key Vendor memang <strong>harus sama</strong> di semua perangkat yang menjalankan aplikasi Anda agar verifikasi offline bekerja; yang berbeda unik di setiap perangkat adalah <strong>ID Perangkat (<code>TFDEV-...</code>)</strong> dan <strong>Device Key (<code>TFKEY-...</code>)</strong>.
             </p>
 
             <div class="field">
@@ -611,7 +669,7 @@
             </div>
 
             <div class="alert alert-amber">
-              <strong>Belum punya kunci produksi?</strong> Klik tombol di bawah untuk membuat pasangan kunci baru, lalu simpan <code>taskflow.private.jwk.json</code> di brankas offline Anda dan tempel Public Key ke source code aplikasi sebelum build rilis.
+              <strong>Belum punya kunci produksi?</strong> Klik tombol di bawah untuk membuat pasangan kunci baru, simpan <code>taskflow.private.jwk.json</code> di brankas offline Anda, lalu klik <strong>Sinkronkan Public Key ke Website TaskFlow</strong> (atau salin snippet) sebelum build rilis.
             </div>
 
             <div class="btn-row">
@@ -628,12 +686,18 @@
           </div>
 
           <div class="card">
-            <h2>Snippet Public Key untuk Aplikasi</h2>
+            <h2>Sinkronisasi Public Key ke Website TaskFlow</h2>
             <p class="desc">
-              Salin kode ini ke <code>src/infrastructure/crypto/license-public-key.ts</code> (HANYA public key, tanpa komponen <code>d</code>).
+              File target: <code>src/infrastructure/crypto/license-public-key.ts</code> (HANYA public key, komponen private <code>d</code> selalu diblokir).
             </p>
+            <div id="tab-keys-sync-status" class="alert alert-info" style="margin-bottom: 10px">
+              Menunggu informasi Public Key website TaskFlow...
+            </div>
             <div class="code-box" id="public-key-snippet">// Muat atau buat pasangan kunci terlebih dahulu untuk melihat public key.</div>
             <div class="btn-row">
+              <button type="button" class="btn btn-accent" id="btn-sync-app-pubkey" disabled>
+                Sinkronkan Public Key ke Website TaskFlow (1-Klik)
+              </button>
               <button type="button" class="btn btn-outline" id="btn-copy-pubkey-snippet" disabled>
                 Salin Snippet TypeScript
               </button>
@@ -646,12 +710,12 @@
       <section id="panel-verify" class="panel">
         <div class="card">
           <h2>Uji &amp; Verifikasi File Lisensi (.tflowlic.json)</h2>
-          <p class="desc">Pastikan file lisensi asli, tidak diubah, dan cocok dengan Public Key vendor Anda.</p>
+          <p class="desc">Pastikan file lisensi asli, tidak diubah, cocok dengan Public Key vendor Anda, dan periksa penguncian perangkatnya.</p>
 
           <div class="grid-2">
             <div>
               <div class="field">
-                <label for="verify-pubkey-file">Public Key (opsional — otomatis pakai kunci aktif jika sudah dimuat)</label>
+                <label for="verify-pubkey-file">Public Key (opsional — otomatis pakai kunci aktif atau Public Key Website TaskFlow)</label>
                 <input type="file" id="verify-pubkey-file" accept=".json,.jwk" />
               </div>
               <div class="field">
@@ -697,8 +761,8 @@
                   <th>Tanggal</th>
                   <th>License ID</th>
                   <th>Pembeli / Usaha</th>
-                  <th>Email</th>
                   <th>Paket</th>
+                  <th>Penguncian Perangkat</th>
                   <th>Berlaku Hingga</th>
                   <th>Aksi</th>
                 </tr>
@@ -730,7 +794,11 @@
         let activePrivateKey = null;
         let activePrivateJwk = null;
         let activePublicJwk = null;
+        let activePublicFp = null;
+        let appEmbeddedPublicKey = null;
+        let appSyncApiAvailable = false;
         let overrideVerifyPubJwk = null;
+        let lastDecodedTfreq = null;
         let lastIssuedJson = '';
         let lastIssuedFileName = '';
         let lastIssuedPayload = null;
@@ -742,7 +810,7 @@
           el.textContent = msg;
           el.classList.add('show');
           clearTimeout(showToast._t);
-          showToast._t = setTimeout(() => el.classList.remove('show'), 3600);
+          showToast._t = setTimeout(() => el.classList.remove('show'), 3800);
         }
 
         // Canonical JSON identical to src/infrastructure/crypto/crypto.service.ts & issue-license.mjs
@@ -773,12 +841,58 @@
         }
 
         function base64ToBytes(b64) {
-          const bin = atob(b64);
+          let normalized = String(b64 || '')
+            .replace(/\s+/g, '')
+            .replace(/-/g, '+')
+            .replace(/_/g, '/');
+          while (normalized.length % 4 !== 0) {
+            normalized += '=';
+          }
+          const bin = atob(normalized);
           const out = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i += 1) {
             out[i] = bin.charCodeAt(i);
           }
           return out;
+        }
+
+        function normalizeLicenseJsonInput(raw) {
+          let text = String(raw || '').replace(/^\uFEFF/, '').trim();
+          text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+          text = text.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+          const firstBrace = text.indexOf('{');
+          const lastBrace = text.lastIndexOf('}');
+          if (firstBrace !== -1 && lastBrace > firstBrace) {
+            text = text.slice(firstBrace, lastBrace + 1);
+          }
+          text = text.replace(
+            /"signatureBase64"\s*:\s*"([^"]*)"/g,
+            (_m, sigVal) => `"signatureBase64":"${sigVal.replace(/[\r\n\t\s]+/g, '')}"`,
+          );
+          return text.trim();
+        }
+
+        function parseIdList(raw) {
+          const items = String(raw || '')
+            .split(/[\s,;]+/)
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean);
+          return Array.from(new Set(items));
+        }
+
+        function decodeTfreqCode(raw) {
+          try {
+            const match = String(raw || '').trim().match(/TFREQ:([A-Za-z0-9+/=_-]+)/);
+            if (!match) return null;
+            const bytes = base64ToBytes(match[1]);
+            const parsed = JSON.parse(new TextDecoder().decode(bytes));
+            if (!parsed || typeof parsed.device_id !== 'string' || typeof parsed.device_key !== 'string') {
+              return null;
+            }
+            return parsed;
+          } catch {
+            return null;
+          }
         }
 
         function generateLicenseId() {
@@ -828,11 +942,185 @@
           return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
         }
 
+        function escapeHtml(s) {
+          return String(s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        function renderAppSyncStatus() {
+          const banner = $('app-sync-banner');
+          const textEl = $('app-sync-text');
+          const topBtn = $('btn-sync-app-pubkey-top');
+          const tabBox = $('tab-keys-sync-status');
+          const tabBtn = $('btn-sync-app-pubkey');
+
+          if (!appSyncApiAvailable || !appEmbeddedPublicKey) {
+            banner.classList.add('hidden');
+            tabBox.className = 'alert alert-amber';
+            tabBox.innerHTML =
+              'Sinkronisasi otomatis 1-klik hanya aktif saat dibuka lewat <code>npm run license:admin</code> (<code>http://127.0.0.1:4310</code>). Jika dibuka langsung via file HTML, salin snippet di bawah secara manual.';
+            tabBtn.disabled = true;
+            return;
+          }
+
+          banner.classList.remove('hidden');
+          const appFp = appEmbeddedPublicKey.fingerprint;
+
+          if (!activePublicFp) {
+            banner.className = 'alert alert-info';
+            textEl.innerHTML =
+              `<strong>Public Key Website TaskFlow saat ini:</strong> <code>${escapeHtml(appFp)}</code> • ` +
+              `Muat <code>taskflow.private.jwk.json</code> yang cocok agar lisensi langsung diterima aplikasi.`;
+            topBtn.classList.add('hidden');
+            tabBox.className = 'alert alert-info';
+            tabBox.innerHTML = `Public Key tertanam di website TaskFlow saat ini: <code>${escapeHtml(appFp)}</code>. Muat atau buat pasangan kunci di kiri untuk menyinkronkan.`;
+            tabBtn.disabled = true;
+            return;
+          }
+
+          if (activePublicFp === appFp) {
+            banner.className = 'alert alert-info';
+            textEl.innerHTML =
+              `<span class="badge badge-teal" style="margin-right:6px">COCOK / SINKRON</span>` +
+              `Kunci Vendor Admin (<code>${escapeHtml(activePublicFp)}</code>) <strong>sinkron 100%</strong> dengan Public Key tertanam di website TaskFlow (<code>${escapeHtml(appFp)}</code>). Lisensi yang diterbitkan langsung aktif.`;
+            topBtn.classList.add('hidden');
+            tabBox.className = 'alert alert-info';
+            tabBox.innerHTML = `<strong>✓ SINKRON:</strong> Website TaskFlow sudah memakai Public Key <code>${escapeHtml(appFp)}</code>.`;
+            tabBtn.disabled = true;
+          } else {
+            banner.className = 'alert alert-amber';
+            textEl.innerHTML =
+              `<span class="badge badge-danger" style="margin-right:6px">TIDAK SINKRON</span>` +
+              `Kunci Admin (<code>${escapeHtml(activePublicFp)}</code>) berbeda dari Public Key website TaskFlow (<code>${escapeHtml(appFp)}</code>). Sinkronkan lalu rebuild website agar lisensi baru diterima.`;
+            topBtn.classList.remove('hidden');
+            tabBox.className = 'alert alert-amber';
+            tabBox.innerHTML =
+              `<strong>⚠ TIDAK SINKRON:</strong> Website TaskFlow memakai <code>${escapeHtml(appFp)}</code>, sedangkan kunci aktif Admin adalah <code>${escapeHtml(activePublicFp)}</code>. Klik tombol di bawah untuk menyinkronkan Public Key ke source code.`;
+            tabBtn.disabled = false;
+          }
+        }
+
+        async function fetchAppPublicKey() {
+          if (window.location.protocol === 'file:') {
+            appSyncApiAvailable = false;
+            renderAppSyncStatus();
+            return;
+          }
+          try {
+            const resp = await fetch('/api/app-public-key', { cache: 'no-store' });
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            if (data && data.ok && data.publicKey) {
+              appSyncApiAvailable = true;
+              appEmbeddedPublicKey = data.publicKey;
+            }
+          } catch {
+            appSyncApiAvailable = false;
+          }
+          renderAppSyncStatus();
+        }
+
+        async function syncPublicKeyToApp() {
+          if (!activePublicJwk || !appSyncApiAvailable) return;
+          // Strictly send ONLY public key coordinates (NEVER include private key `d`)
+          const publicOnlyPayload = {
+            kty: 'EC',
+            crv: 'P-256',
+            x: activePublicJwk.x,
+            y: activePublicJwk.y,
+          };
+          try {
+            const resp = await fetch('/api/sync-public-key', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(publicOnlyPayload),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+              throw new Error((data && data.error) || 'Gagal menyinkronkan Public Key.');
+            }
+            await fetchAppPublicKey();
+            showToast(
+              `Public Key ${data.fingerprint} berhasil disinkronkan ke src/infrastructure/crypto/license-public-key.ts! Jalankan npm run build untuk rilis.`,
+            );
+          } catch (err) {
+            alert('Gagal sinkronisasi Public Key: ' + (err && err.message ? err.message : err));
+          }
+        }
+
+        function renderTfreqStatus() {
+          const statusEl = $('tfreq-status');
+          if (!lastDecodedTfreq) {
+            statusEl.classList.add('hidden');
+            statusEl.innerHTML = '';
+            return;
+          }
+          const req = lastDecodedTfreq;
+          const compareFp = activePublicFp || (appEmbeddedPublicKey && appEmbeddedPublicKey.fingerprint) || null;
+          const fpMismatch = Boolean(req.vendor_key_fp && compareFp && req.vendor_key_fp !== compareFp);
+
+          statusEl.classList.remove('hidden');
+          statusEl.className = fpMismatch ? 'alert alert-amber' : 'alert alert-info';
+          statusEl.style.margin = '8px 0 0';
+          statusEl.style.padding = '8px 10px';
+          statusEl.innerHTML =
+            `<strong>✓ Kode Permintaan Pembeli Terbaca:</strong><br/>` +
+            `Usaha: <strong>${escapeHtml(req.business_name || '-')}</strong> • Perangkat: <code>${escapeHtml(req.device_id)}</code> • Key: <code>${escapeHtml(req.device_key)}</code>` +
+            (req.device_name ? ` (${escapeHtml(req.device_name)})` : '') +
+            (fpMismatch
+              ? `<br/><strong style="color:#991b1b">⚠ Perhatian Vendor Seal:</strong> Aplikasi pembeli memakai Public Key <code>${escapeHtml(req.vendor_key_fp)}</code>, berbeda dengan kunci Admin aktif (<code>${escapeHtml(compareFp)}</code>). Pastikan Anda memuat Private Key yang sesuai atau perbarui aplikasi pembeli.`
+              : req.vendor_key_fp
+                ? `<br/><span class="badge badge-teal">Vendor Seal Cocok: ${escapeHtml(req.vendor_key_fp)}</span>`
+                : '');
+        }
+
+        function setBindingMode(mode) {
+          $('binding-mode').value = mode;
+          if (mode === 'device_bound') {
+            $('device-binding-fields').classList.remove('hidden');
+          } else {
+            $('device-binding-fields').classList.add('hidden');
+          }
+        }
+
+        function applyTfreqFromInput(silentOnInvalid = false) {
+          const raw = $('tfreq-input').value;
+          const decoded = decodeTfreqCode(raw);
+          if (!decoded) {
+            lastDecodedTfreq = null;
+            if (!silentOnInvalid) {
+              const statusEl = $('tfreq-status');
+              statusEl.classList.remove('hidden');
+              statusEl.className = 'alert alert-danger';
+              statusEl.style.margin = '8px 0 0';
+              statusEl.style.padding = '8px 10px';
+              statusEl.innerHTML =
+                '<strong>Kode TFREQ tidak ditemukan atau rusak.</strong> Minta pembeli menekan <em>Salin Kode Permintaan (TFREQ)</em> di menu <em>Pengaturan → Lisensi Offline</em>.';
+            }
+            return false;
+          }
+
+          lastDecodedTfreq = decoded;
+          setBindingMode('device_bound');
+          $('bound-device-ids').value = decoded.device_id.trim().toUpperCase();
+          $('bound-device-keys').value = decoded.device_key.trim().toUpperCase();
+          if (decoded.business_name && decoded.business_name !== 'UMKM' && !$('buyer-name').value.trim()) {
+            $('buyer-name').value = decoded.business_name;
+          }
+          renderTfreqStatus();
+          showToast(`Identitas perangkat pembeli (${decoded.device_id}) otomatis diisi!`);
+          return true;
+        }
+
         async function updateKeyUi() {
           const pill = $('key-status-pill');
           const hasKey = Boolean(activePrivateKey && activePublicJwk);
           if (hasKey) {
             const fp = await computePublicKeyFingerprint(activePublicJwk);
+            activePublicFp = fp;
             pill.textContent = `Kunci Aktif • Fingerprint: ${fp}`;
             pill.classList.add('ready');
             $('need-key-banner').classList.add('hidden');
@@ -850,11 +1138,14 @@
               `  ext: true,\n` +
               `};`;
           } else {
+            activePublicFp = null;
             pill.textContent = 'Kunci Privat: Belum Dimuat';
             pill.classList.remove('ready');
             $('need-key-banner').classList.remove('hidden');
             $('btn-generate-license').disabled = true;
           }
+          renderAppSyncStatus();
+          renderTfreqStatus();
         }
 
         async function loadPrivateKeyFromJwk(jwk) {
@@ -931,13 +1222,20 @@
             const expLabel = item.payload.expires_at
               ? item.payload.expires_at.slice(0, 10)
               : 'Selamanya';
+            const boundIds = Array.isArray(item.payload.allowed_device_ids)
+              ? item.payload.allowed_device_ids
+              : [];
+            const boundCell =
+              boundIds.length > 0
+                ? `<span class="badge badge-navy" style="font-family:monospace">${escapeHtml(boundIds[0])}${boundIds.length > 1 ? ` +${boundIds.length - 1}` : ''}</span>`
+                : `<span class="badge badge-amber">Universal</span>`;
             tr.innerHTML =
-              `<td>${item.payload.issued_at.slice(0, 10)}</td>` +
-              `<td style="font-family:monospace;font-weight:700">${item.payload.license_id}</td>` +
-              `<td><strong>${escapeHtml(item.payload.licensee_name)}</strong></td>` +
-              `<td>${escapeHtml(item.payload.licensee_email || '-')}</td>` +
+              `<td>${escapeHtml(item.payload.issued_at.slice(0, 10))}</td>` +
+              `<td style="font-family:monospace;font-weight:700">${escapeHtml(item.payload.license_id)}</td>` +
+              `<td><strong>${escapeHtml(item.payload.licensee_name)}</strong><div style="font-size:11px;color:var(--muted)">${escapeHtml(item.payload.licensee_email || '-')}</div></td>` +
               `<td><span class="badge badge-teal">${escapeHtml(item.payload.tier)}</span></td>` +
-              `<td>${expLabel}</td>` +
+              `<td>${boundCell}</td>` +
+              `<td>${escapeHtml(expLabel)}</td>` +
               `<td><button type="button" class="btn btn-outline" style="padding:4px 10px;font-size:11px" data-dl-idx="${idx}">Unduh</button></td>`;
             tbody.appendChild(tr);
           });
@@ -949,14 +1247,6 @@
               downloadText(entry.fileName, entry.jsonText);
             });
           });
-        }
-
-        function escapeHtml(s) {
-          return String(s)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
         }
 
         // Check Secure Context
@@ -973,6 +1263,31 @@
             btn.classList.add('active');
             $('panel-' + target).classList.add('active');
           });
+        });
+
+        // App Public Key Sync Buttons
+        $('btn-sync-app-pubkey-top').addEventListener('click', syncPublicKeyToApp);
+        $('btn-sync-app-pubkey').addEventListener('click', syncPublicKeyToApp);
+
+        // TFREQ Parser Controls
+        $('btn-parse-tfreq').addEventListener('click', () => applyTfreqFromInput(false));
+        $('tfreq-input').addEventListener('input', () => {
+          if ($('tfreq-input').value.includes('TFREQ:')) {
+            applyTfreqFromInput(true);
+          }
+        });
+        $('btn-clear-tfreq').addEventListener('click', () => {
+          $('tfreq-input').value = '';
+          $('bound-device-ids').value = '';
+          $('bound-device-keys').value = '';
+          lastDecodedTfreq = null;
+          renderTfreqStatus();
+          setBindingMode('universal');
+        });
+
+        // Binding mode selector
+        $('binding-mode').addEventListener('change', (e) => {
+          setBindingMode(e.target.value);
         });
 
         // Tier preset selector
@@ -1055,6 +1370,14 @@
           const licenseId = $('license-id').value.trim() || generateLicenseId();
           const presetVal = $('duration-preset').value;
           const days = presetVal === 'custom' ? Number($('custom-days').value) : Number(presetVal);
+          const bindingMode = $('binding-mode').value;
+          const deviceIds = parseIdList($('bound-device-ids').value);
+          const deviceKeys = parseIdList($('bound-device-keys').value);
+
+          if (bindingMode === 'device_bound' && deviceIds.length === 0) {
+            alert('Mode Terkunci ke Perangkat dipilih, tetapi ID Perangkat (TFDEV-...) masih kosong. Tempel kode TFREQ dari pembeli atau ubah mode ke Universal.');
+            return;
+          }
 
           const issuedAt = new Date().toISOString();
           const expiresAt =
@@ -1062,6 +1385,7 @@
               ? new Date(Date.now() + days * 86_400_000).toISOString()
               : null;
 
+          const baseMaxDevices = Math.max(1, Math.round(Number($('max-devices').value)));
           const payload = {
             license_id: licenseId,
             product: 'TaskFlow UMKM',
@@ -1070,11 +1394,21 @@
             licensee_email: buyerEmail,
             max_businesses: Math.max(1, Math.round(Number($('max-businesses').value))),
             max_members: Math.max(1, Math.round(Number($('max-members').value))),
-            max_devices: Math.max(1, Math.round(Number($('max-devices').value))),
+            max_devices:
+              bindingMode === 'device_bound'
+                ? Math.max(baseMaxDevices, deviceIds.length)
+                : baseMaxDevices,
             issued_at: issuedAt,
             expires_at: expiresAt,
             transfer_policy: $('transfer-policy').value.trim(),
           };
+
+          if (bindingMode === 'device_bound') {
+            payload.allowed_device_ids = deviceIds;
+            if (deviceKeys.length > 0) {
+              payload.allowed_device_keys = deviceKeys;
+            }
+          }
 
           const canonical = canonicalJsonStringify(payload);
           const sigBuf = await crypto.subtle.sign(
@@ -1117,6 +1451,15 @@
           $('issued-empty').classList.add('hidden');
           $('issued-result').classList.remove('hidden');
           $('res-filename-badge').textContent = lastIssuedFileName;
+          const bindingBadge = $('res-binding-badge');
+          if (payload.allowed_device_ids && payload.allowed_device_ids.length > 0) {
+            bindingBadge.className = 'badge badge-navy';
+            bindingBadge.textContent =
+              `Terkunci ke ${payload.allowed_device_ids.length} Perangkat: ${payload.allowed_device_ids.join(', ')}`;
+          } else {
+            bindingBadge.className = 'badge badge-amber';
+            bindingBadge.textContent = 'Mode Universal (Multi-Perangkat)';
+          }
           $('issued-json-output').value = lastIssuedJson;
 
           // Save to local history
@@ -1146,6 +1489,10 @@
           const p = lastIssuedPayload;
           const tierLabel = (TIER_DEFAULTS[p.tier] && TIER_DEFAULTS[p.tier].label) || p.tier;
           const exp = p.expires_at ? p.expires_at.slice(0, 10) : 'Selamanya (Lifetime)';
+          const boundLine =
+            p.allowed_device_ids && p.allowed_device_ids.length > 0
+              ? `• Perangkat Terdaftar: ${p.allowed_device_ids.join(', ')}\n`
+              : `• Mode Perangkat: Multi-Perangkat (maks. ${p.max_devices} perangkat)\n`;
           const msg =
             `Halo ${p.licensee_name},\n\n` +
             `Terima kasih telah menggunakan *TaskFlow UMKM*!\n` +
@@ -1153,12 +1500,13 @@
             `• License ID: ${p.license_id}\n` +
             `• Paket: ${tierLabel}\n` +
             `• Kuota: ${p.max_businesses} Usaha, ${p.max_members} Anggota, ${p.max_devices} Perangkat\n` +
+            boundLine +
             `• Berlaku Hingga: ${exp}\n\n` +
             `*Cara Aktivasi Offline:*\n` +
-            `1. Simpan file terlampir (${lastIssuedFileName})\n` +
-            `2. Buka TaskFlow UMKM sebagai akun Owner\n` +
+            `1. Simpan file terlampir (${lastIssuedFileName}) atau salin seluruh kode JSON\n` +
+            `2. Buka TaskFlow UMKM sebagai akun Owner di perangkat yang didaftarkan\n` +
             `3. Masuk ke menu *Pengaturan → Lisensi Offline*\n` +
-            `4. Unggah file tersebut lalu klik *Verifikasi & Aktifkan Lisensi*\n\n` +
+            `4. Unggah file (atau tempel JSON) lalu klik *Verifikasi & Aktifkan Lisensi*\n\n` +
             `Selamat mengembangkan usaha bersama TaskFlow UMKM!`;
           await navigator.clipboard.writeText(msg);
           showToast('Template pesan WhatsApp untuk pembeli disalin!');
@@ -1193,20 +1541,20 @@
 
         $('btn-run-verify').addEventListener('click', async () => {
           const out = $('verify-output');
-          const pubJwk = overrideVerifyPubJwk || activePublicJwk;
+          const pubJwk = overrideVerifyPubJwk || activePublicJwk || appEmbeddedPublicKey;
           if (!pubJwk) {
             out.className = 'alert alert-amber';
             out.innerHTML = 'Muat kunci vendor (Private/Public key) terlebih dahulu untuk memverifikasi.';
             return;
           }
           try {
-            const lic = JSON.parse($('verify-lic-text').value);
+            const lic = JSON.parse(normalizeLicenseJsonInput($('verify-lic-text').value));
             if (!lic || !lic.payload || !lic.signatureBase64) {
               throw new Error('Struktur JSON lisensi tidak lengkap.');
             }
             const pubKey = await crypto.subtle.importKey(
               'jwk',
-              pubJwk,
+              { kty: pubJwk.kty, crv: pubJwk.crv, x: pubJwk.x, y: pubJwk.y, ext: true },
               { name: 'ECDSA', namedCurve: 'P-256' },
               false,
               ['verify'],
@@ -1224,14 +1572,29 @@
                 '<strong>TIDAK VALID (Signature Mismatch / Tampered)</strong><br/>Tanda tangan digital tidak cocok dengan Public Key ini atau isi lisensi sudah dimodifikasi.';
               return;
             }
+            const fp = await computePublicKeyFingerprint(pubJwk);
             const isExpired =
               lic.payload.expires_at && new Date(lic.payload.expires_at).getTime() < Date.now();
+            const boundIds = Array.isArray(lic.payload.allowed_device_ids)
+              ? lic.payload.allowed_device_ids
+              : [];
+            const boundKeys = Array.isArray(lic.payload.allowed_device_keys)
+              ? lic.payload.allowed_device_keys
+              : [];
+            const bindingHtml =
+              boundIds.length > 0
+                ? `Penguncian Perangkat: <strong>Terkunci (Device-Bound)</strong> → <code>${escapeHtml(boundIds.join(', '))}</code>` +
+                  (boundKeys.length > 0 ? ` • Device Key: <code>${escapeHtml(boundKeys.join(', '))}</code>` : '')
+                : `Penguncian Perangkat: <strong>Universal (Multi-Perangkat Bebas)</strong>`;
+
             out.className = isExpired ? 'alert alert-amber' : 'alert alert-info';
             out.innerHTML =
               `<strong>${isExpired ? 'TERVERIFIKASI (KEDALUWARSA)' : 'VALID & ASLI (ECDSA P-256 Terverifikasi)'}</strong><br/>` +
+              `Vendor Public Key: <code>${escapeHtml(fp)}</code><br/>` +
               `License ID: <code>${escapeHtml(lic.payload.license_id)}</code><br/>` +
               `Pembeli: <strong>${escapeHtml(lic.payload.licensee_name)}</strong> (${escapeHtml(lic.payload.licensee_email || '-')})<br/>` +
               `Paket: <strong>${escapeHtml(lic.payload.tier)}</strong> • Maks ${lic.payload.max_businesses} usaha, ${lic.payload.max_members} anggota, ${lic.payload.max_devices} perangkat<br/>` +
+              `${bindingHtml}<br/>` +
               `Berlaku hingga: <strong>${lic.payload.expires_at ? escapeHtml(lic.payload.expires_at.slice(0, 10)) : 'Selamanya (Lifetime)'}</strong>`;
           } catch (err) {
             out.className = 'alert alert-danger';
@@ -1248,7 +1611,20 @@
           }
           const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
           const lines = [
-            ['Tanggal', 'License ID', 'Pembeli', 'Email', 'Paket', 'Maks Usaha', 'Maks Anggota', 'Maks Perangkat', 'Berlaku Hingga', 'Nama File']
+            [
+              'Tanggal',
+              'License ID',
+              'Pembeli',
+              'Email',
+              'Paket',
+              'Perangkat Terdaftar',
+              'Device Key Terdaftar',
+              'Maks Usaha',
+              'Maks Anggota',
+              'Maks Perangkat',
+              'Berlaku Hingga',
+              'Nama File',
+            ]
               .map(esc)
               .join(','),
             ...hist.map((h) =>
@@ -1258,6 +1634,12 @@
                 h.payload.licensee_name,
                 h.payload.licensee_email,
                 h.payload.tier,
+                Array.isArray(h.payload.allowed_device_ids) && h.payload.allowed_device_ids.length > 0
+                  ? h.payload.allowed_device_ids.join('; ')
+                  : 'Universal',
+                Array.isArray(h.payload.allowed_device_keys) && h.payload.allowed_device_keys.length > 0
+                  ? h.payload.allowed_device_keys.join('; ')
+                  : '-',
                 h.payload.max_businesses,
                 h.payload.max_members,
                 h.payload.max_devices,
@@ -1286,6 +1668,7 @@
 
         renderHistory();
         updateKeyUi();
+        fetchAppPublicKey();
       })();
     </script>
   </body>

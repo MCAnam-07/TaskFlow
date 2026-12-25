@@ -13,6 +13,8 @@ import {
   type EffectiveLicensePolicy,
 } from '@/domain/services/domain-calculators';
 import {
+  base64ToBytes,
+  bytesToBase64,
   canonicalJsonStringify,
   getPublicKeyFingerprint,
   verifyEcdsaP256SignatureDetailed,
@@ -20,6 +22,25 @@ import {
 import { EMBEDDED_LICENSE_PUBLIC_KEY_JWK } from '@/infrastructure/crypto/license-public-key';
 import { GlobalRepository } from '@/infrastructure/repositories/base.repository';
 import { nowIso } from '@/presentation/lib/utils';
+
+const DEVICE_IDENTITY_SETTING_KEY = 'device_local_identity_v1';
+
+export interface DeviceIdentity {
+  deviceId: string;
+  deviceKey: string;
+  deviceName: string;
+  platform: 'web' | 'android';
+}
+
+export interface DeviceActivationRequestPayload {
+  v: 1;
+  device_id: string;
+  device_key: string;
+  device_name: string;
+  platform: 'web' | 'android';
+  business_name: string;
+  vendor_key_fp: string;
+}
 
 export interface SignedLicensePayload {
   license_id: string;
@@ -33,6 +54,10 @@ export interface SignedLicensePayload {
   issued_at: string;
   expires_at: string | null;
   transfer_policy: string;
+  /** Optional list of bound Device IDs (TFDEV-...). Empty/undefined = universal multi-device license. */
+  allowed_device_ids?: string[];
+  /** Optional list of bound Device Keys (TFKEY-...). Empty/undefined = not key-bound. */
+  allowed_device_keys?: string[];
 }
 
 export interface SignedLicenseFile {
@@ -47,8 +72,10 @@ export interface LicenseStatusSummary {
   policy: EffectiveLicensePolicy;
   activations: DeviceActivation[];
   currentDeviceId: string;
+  currentDeviceKey: string;
   isCurrentDeviceActivated: boolean;
   publicKeyFingerprint: string;
+  boundDeviceIds: string[];
   auditLogs: LicenseAuditLog[];
 }
 
@@ -58,12 +85,11 @@ export interface LicenseStatusSummary {
  * - Removes surrounding Markdown code fences (```json ... ```)
  * - Normalizes curly/smart quotes from mobile/WhatsApp copy-paste
  * - Extracts the outer JSON object if accidental surrounding text was copied
+ * - Collapses accidental raw line breaks inside signatureBase64
  */
 export function normalizeLicenseJsonInput(raw: string): string {
   let text = raw.replace(/^\uFEFF/, '').trim();
-  // Strip optional markdown code fences
   text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  // Normalize smart quotes often introduced by chat/mobile editors
   text = text.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
 
   const firstBrace = text.indexOf('{');
@@ -71,7 +97,6 @@ export function normalizeLicenseJsonInput(raw: string): string {
   if (firstBrace !== -1 && lastBrace > firstBrace) {
     text = text.slice(firstBrace, lastBrace + 1);
   }
-  // Collapse accidental literal line breaks or whitespace inside signatureBase64 (common on mobile/WhatsApp copy-paste)
   text = text.replace(
     /"signatureBase64"\s*:\s*"([^"]*)"/g,
     (_m, sigVal: string) => `"signatureBase64":"${sigVal.replace(/[\r\n\t\s]+/g, '')}"`,
@@ -101,12 +126,38 @@ export function parseLicenseFileDraft(raw: string): SignedLicenseFile | null {
   }
 }
 
+export function encodeDeviceRequestCode(req: DeviceActivationRequestPayload): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(req));
+  return `TFREQ:${bytesToBase64(bytes)}`;
+}
+
+export function decodeDeviceRequestCode(code: string): DeviceActivationRequestPayload | null {
+  try {
+    const match = code.trim().match(/TFREQ:([A-Za-z0-9+/=_-]+)/);
+    if (!match) return null;
+    const bytes = base64ToBytes(match[1]);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as DeviceActivationRequestPayload;
+    if (!parsed || typeof parsed.device_id !== 'string' || typeof parsed.device_key !== 'string') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeIdList(ids?: string[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  return ids.map((s) => String(s).trim().toUpperCase()).filter(Boolean);
+}
+
 export class LicenseService {
   private readonly storage: StorageAdapter;
   private readonly platform: PlatformAdapter;
   private readonly licenseRepo: GlobalRepository<'license_records'>;
   private readonly activationRepo: GlobalRepository<'device_activations'>;
   private readonly auditRepo: GlobalRepository<'license_audit_logs'>;
+  private readonly appSettingRepo: GlobalRepository<'app_settings'>;
   private readonly publicKeyJwk: JsonWebKey;
 
   constructor(
@@ -119,16 +170,104 @@ export class LicenseService {
     this.licenseRepo = new GlobalRepository(storage, 'license_records');
     this.activationRepo = new GlobalRepository(storage, 'device_activations');
     this.auditRepo = new GlobalRepository(storage, 'license_audit_logs');
+    this.appSettingRepo = new GlobalRepository(storage, 'app_settings');
     this.publicKeyJwk = publicKeyJwk;
   }
 
+  /**
+   * Returns a stable, unique per-device identity (ID Perangkat + Device Key)
+   * persisted in local DB (app_settings) AND platform preferences so every device
+   * has its own distinct identity that survives reloads and works offline.
+   */
+  public async getDeviceIdentity(): Promise<DeviceIdentity> {
+    const allSettings = await this.appSettingRepo.getAll({ includeDeleted: true });
+    const saved = allSettings.find((s) => s.key === DEVICE_IDENTITY_SETTING_KEY && s.deleted_at === null);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved.value_json) as { deviceId?: string; deviceKey?: string };
+        if (parsed.deviceId && parsed.deviceKey) {
+          return {
+            deviceId: parsed.deviceId,
+            deviceKey: parsed.deviceKey,
+            deviceName: this.platform.getDeviceName(),
+            platform: this.platform.platform,
+          };
+        }
+      } catch {
+        // Re-generate below if corrupt
+      }
+    }
+
+    const [deviceId, deviceKey] = await Promise.all([
+      this.platform.getDeviceId(),
+      this.platform.getDeviceKey(),
+    ]);
+
+    const identityPayload = JSON.stringify({ deviceId, deviceKey });
+    const existingAny = allSettings.find((s) => s.key === DEVICE_IDENTITY_SETTING_KEY);
+    if (existingAny) {
+      await this.storage.put('app_settings', {
+        ...existingAny,
+        value_json: identityPayload,
+        deleted_at: null,
+        updated_at: nowIso(),
+        version: existingAny.version + 1,
+      });
+    } else {
+      await this.appSettingRepo.create({
+        key: DEVICE_IDENTITY_SETTING_KEY,
+        value_json: identityPayload,
+        created_by: null,
+      });
+    }
+
+    return {
+      deviceId,
+      deviceKey,
+      deviceName: this.platform.getDeviceName(),
+      platform: this.platform.platform,
+    };
+  }
+
+  public async buildDeviceRequestCode(businessName: string): Promise<{
+    requestCode: string;
+    whatsappMessage: string;
+    identity: DeviceIdentity;
+    vendorPublicKeyFingerprint: string;
+  }> {
+    const [identity, vendorPublicKeyFingerprint] = await Promise.all([
+      this.getDeviceIdentity(),
+      getPublicKeyFingerprint(this.publicKeyJwk),
+    ]);
+
+    const requestCode = encodeDeviceRequestCode({
+      v: 1,
+      device_id: identity.deviceId,
+      device_key: identity.deviceKey,
+      device_name: identity.deviceName,
+      platform: identity.platform,
+      business_name: businessName || 'UMKM',
+      vendor_key_fp: vendorPublicKeyFingerprint,
+    });
+
+    const whatsappMessage =
+      `Halo Admin TaskFlow UMKM, saya ingin aktivasi lisensi offline:\n` +
+      `• Nama Usaha: ${businessName || '-'}\n` +
+      `• ID Perangkat: ${identity.deviceId}\n` +
+      `• Device Key: ${identity.deviceKey}\n` +
+      `• Platform: ${identity.deviceName}\n` +
+      `• Kode Permintaan (tempel di License Generator Admin):\n${requestCode}`;
+
+    return { requestCode, whatsappMessage, identity, vendorPublicKeyFingerprint };
+  }
+
   public async getLicenseStatus(): Promise<LicenseStatusSummary> {
-    const [records, activations, auditLogs, currentDeviceId, publicKeyFingerprint] =
+    const [records, activations, auditLogs, identity, publicKeyFingerprint] =
       await Promise.all([
         this.licenseRepo.getAll(),
         this.activationRepo.getAll(),
         this.auditRepo.getAll(),
-        this.platform.getDeviceId(),
+        this.getDeviceIdentity(),
         getPublicKeyFingerprint(this.publicKeyJwk),
       ]);
 
@@ -138,32 +277,47 @@ export class LicenseService {
       ? activations.filter((a) => a.license_record_id === latest.id)
       : [];
     const isCurrentDeviceActivated = activeForRecord.some(
-      (a) => a.device_id === currentDeviceId && a.is_active,
+      (a) => a.device_id === identity.deviceId && a.is_active,
     );
+
+    let boundDeviceIds: string[] = [];
+    if (latest) {
+      try {
+        const payload = JSON.parse(latest.raw_payload_json) as SignedLicensePayload;
+        boundDeviceIds = normalizeIdList(payload.allowed_device_ids);
+      } catch {
+        boundDeviceIds = [];
+      }
+    }
 
     return {
       record: latest,
       policy,
       activations: activeForRecord.sort((a, b) => b.activated_at.localeCompare(a.activated_at)),
-      currentDeviceId,
+      currentDeviceId: identity.deviceId,
+      currentDeviceKey: identity.deviceKey,
       isCurrentDeviceActivated,
       publicKeyFingerprint,
+      boundDeviceIds,
       auditLogs: auditLogs.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50),
     };
   }
 
   /**
    * Verifies and imports an offline digitally signed license file (.tflowlic.json).
-   * Uses ONLY the embedded public key (no online activation server required).
+   * Enforces BOTH ECDSA P-256 vendor signature AND per-device binding (allowed_device_ids / allowed_device_keys)
+   * when specified by the seller in License Generator Admin.
    */
   public async importAndActivateLicense(
     ctx: AuthContext,
     rawLicenseJson: string,
   ): Promise<LicenseStatusSummary> {
     assertPermission(ctx, 'license:manage');
-    const deviceId = await this.platform.getDeviceId();
-    const deviceName = this.platform.getDeviceName();
-    const publicKeyFingerprint = await getPublicKeyFingerprint(this.publicKeyJwk);
+    const [identity, publicKeyFingerprint] = await Promise.all([
+      this.getDeviceIdentity(),
+      getPublicKeyFingerprint(this.publicKeyJwk),
+    ]);
+    const { deviceId, deviceKey, deviceName } = identity;
 
     const normalizedText = normalizeLicenseJsonInput(rawLicenseJson);
     let file: SignedLicenseFile;
@@ -200,7 +354,7 @@ export class LicenseService {
         ctx.userId,
       );
       throw new IntegrityError(
-        'Struktur file lisensi tidak dikenali. Pastikan ini file resmi .tflowlic.json untuk TaskFlow UMKM (memiliki payload, algorithm ECDSA-P256-SHA256, dan signatureBase64).',
+        'Struktur file lisensi tidak dikenali. Pastikan ini file resmi .tflowlic.json untuk TaskFlow UMKM.',
       );
     }
 
@@ -214,15 +368,15 @@ export class LicenseService {
 
     if (!sigCheck.valid) {
       let friendlyMessage =
-        `Tanda tangan digital lisensi tidak cocok dengan Public Key aplikasi (Fingerprint: ${publicKeyFingerprint}). ` +
-        'Pastikan file lisensi asli, tidak diubah, dan aplikasi sudah menggunakan Public Key yang sama dengan penerbit lisensi.';
+        `Tanda tangan digital lisensi tidak cocok dengan Kunci Verifikasi Penerbit aplikasi (${publicKeyFingerprint}). ` +
+        'Jika Anda baru membuat keypair baru di License Generator Admin, klik "Sinkronkan Public Key ke Website TaskFlow" di Admin lalu rebuild aplikasi.';
 
       if (sigCheck.reason === 'no_webcrypto') {
         friendlyMessage =
           'Web Crypto API (crypto.subtle) tidak aktif di alamat HTTP ini. Buka aplikasi melalui http://localhost, HTTPS, atau aplikasi Android.';
       } else if (sigCheck.reason === 'invalid_signature_encoding') {
         friendlyMessage =
-          'Kode signatureBase64 pada file/salinan JSON rusak atau terpotong. Salin ulang seluruh isi JSON atau unggah file .tflowlic.json asli.';
+          'Kode signatureBase64 rusak atau terpotong saat disalin. Unggah file .tflowlic.json asli atau salin ulang seluruh JSON.';
       }
 
       await this.logLicenseAudit(
@@ -230,12 +384,52 @@ export class LicenseService {
         deviceId,
         'validation_failed',
         'error',
-        `Verifikasi ECDSA P-256 GAGAL (${sigCheck.reason ?? 'mismatch'}, PubKey ${publicKeyFingerprint}).`,
+        `Verifikasi ECDSA P-256 GAGAL (${sigCheck.reason ?? 'mismatch'}, VendorKey ${publicKeyFingerprint}).`,
         ctx.userId,
       );
       throw new IntegrityError(friendlyMessage, {
         reason: sigCheck.reason,
         publicKeyFingerprint,
+      });
+    }
+
+    // Enforce offline per-device binding if the seller bound this license to specific devices
+    const allowedDeviceIds = normalizeIdList(file.payload.allowed_device_ids);
+    if (allowedDeviceIds.length > 0 && !allowedDeviceIds.includes(deviceId.toUpperCase())) {
+      const msg =
+        `Lisensi ${file.payload.license_id} dikunci khusus untuk perangkat (${allowedDeviceIds.join(', ')}), ` +
+        `tidak cocok dengan ID Perangkat ini (${deviceId}). Kirim Kode Permintaan Lisensi perangkat ini ke penjual.`;
+      await this.logLicenseAudit(
+        file.payload.license_id,
+        deviceId,
+        'validation_failed',
+        'error',
+        msg,
+        ctx.userId,
+      );
+      throw new IntegrityError(msg, {
+        reason: 'device_id_mismatch',
+        expectedDeviceIds: allowedDeviceIds,
+        actualDeviceId: deviceId,
+      });
+    }
+
+    const allowedDeviceKeys = normalizeIdList(file.payload.allowed_device_keys);
+    if (allowedDeviceKeys.length > 0 && !allowedDeviceKeys.includes(deviceKey.toUpperCase())) {
+      const msg =
+        `Lisensi ${file.payload.license_id} dikunci khusus untuk Device Key terdaftar, ` +
+        `tidak cocok dengan Device Key perangkat ini (${deviceKey}).`;
+      await this.logLicenseAudit(
+        file.payload.license_id,
+        deviceId,
+        'validation_failed',
+        'error',
+        msg,
+        ctx.userId,
+      );
+      throw new IntegrityError(msg, {
+        reason: 'device_key_mismatch',
+        actualDeviceKey: deviceKey,
       });
     }
 
@@ -293,7 +487,7 @@ export class LicenseService {
           });
         }
 
-        // Device activation check
+        // Device activation slot check
         const activations = (await this.activationRepo.getAll()).filter(
           (a) => a.license_record_id === savedRecord.id && a.is_active,
         );
@@ -323,7 +517,7 @@ export class LicenseService {
           'ok',
           isExpired
             ? `Lisensi ${savedRecord.license_id} terverifikasi namun telah kedaluwarsa. Data tetap dapat diekspor & dipulihkan.`
-            : `Lisensi ${savedRecord.license_id} (${savedRecord.tier}) berhasil diverifikasi dan diaktifkan pada perangkat ${deviceName}.`,
+            : `Lisensi ${savedRecord.license_id} (${savedRecord.tier}) berhasil diaktifkan pada perangkat ${deviceId} (${deviceKey}).`,
           ctx.userId,
         );
       },

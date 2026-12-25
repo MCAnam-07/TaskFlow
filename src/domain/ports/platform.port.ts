@@ -9,6 +9,7 @@ export interface PlatformAdapter {
   readonly platform: 'web' | 'android';
   isNativeAndroid(): boolean;
   getDeviceId(): Promise<string>;
+  getDeviceKey(): Promise<string>;
   getDeviceName(): string;
   isOnline(): boolean;
 

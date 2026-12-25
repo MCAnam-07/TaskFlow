@@ -80,13 +80,57 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await page.getByTestId('settings-tab-backup').click();
       await expect(page.getByText('Enkripsi AES-256-GCM (Direkomendasikan)')).toBeVisible();
       await page.getByTestId('settings-tab-license').click();
+      await expect(page.getByText('Identitas Unik Perangkat Ini')).toBeVisible();
+      await expect(page.getByTestId('device-unique-id')).toHaveText(/^TFDEV-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+      await expect(page.getByTestId('device-unique-key')).toHaveText(/^TFKEY-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+      await expect(page.getByTestId('btn-copy-device-request')).toBeVisible();
       await expect(page.getByText('Status Lisensi Offline')).toBeVisible();
       await expect(page.getByTestId('app-pubkey-fingerprint')).toBeVisible();
 
       // Test pasting a tampered/invalid JSON shows clear inline error feedback
       await page.getByTestId('license-json-textarea').fill('{"formatVersion":1,"algorithm":"ECDSA-P256-SHA256","payload":{"license_id":"TFL-FAKE","product":"TaskFlow UMKM","tier":"business_plus","licensee_name":"Test","licensee_email":"","max_businesses":99,"max_members":99,"max_devices":5,"issued_at":"2026-01-01T00:00:00.000Z","expires_at":null,"transfer_policy":""},"signatureBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}');
       await page.getByTestId('btn-activate-license').click();
-      await expect(page.getByTestId('license-feedback-banner')).toContainText(/tidak cocok dengan Public Key aplikasi/i);
+      await expect(page.getByTestId('license-feedback-banner')).toContainText(
+        /tidak cocok dengan Kunci Verifikasi Penerbit aplikasi/i,
+      );
     }
+  });
+
+  test('generates distinct unique Device ID and Device Key on two different browser devices while keeping Vendor Seal consistent', async ({
+    browser,
+    viewport,
+  }) => {
+    // Desktop-only verification to avoid redundant mobile runs
+    test.skip((viewport?.width ?? 1280) < 1024, 'Run cross-device identity check on desktop project');
+
+    async function onboardAndReadDeviceLicenseInfo(username: string, businessName: string) {
+      const ctx = await browser.newContext();
+      const p = await ctx.newPage();
+      await p.goto('/');
+      await p.getByLabel('Nama Pemilik *').fill('Pemilik ' + username);
+      await p.getByLabel('Username *').fill(username);
+      await p.getByLabel('Password Lokal (min. 6 karakter) *').fill('Rahasia123!');
+      await p.getByLabel('Nama Usaha *').fill(businessName);
+      await p.getByRole('button', { name: 'Buat Akun & Mulai Gunakan Offline' }).click();
+      await expect(p.getByRole('heading', { name: 'Dashboard Operasional' })).toBeVisible({
+        timeout: 15000,
+      });
+      await p.getByTestId('nav-settings').click();
+      await p.getByTestId('settings-tab-license').click();
+      await expect(p.getByTestId('device-unique-id')).toHaveText(/^TFDEV-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+      const deviceId = (await p.getByTestId('device-unique-id').textContent())?.trim() ?? '';
+      const deviceKey = (await p.getByTestId('device-unique-key').textContent())?.trim() ?? '';
+      const vendorSeal = (await p.getByTestId('app-pubkey-fingerprint').textContent())?.trim() ?? '';
+      await ctx.close();
+      return { deviceId, deviceKey, vendorSeal };
+    }
+
+    const devA = await onboardAndReadDeviceLicenseInfo('dev.a', 'Usaha Perangkat A');
+    const devB = await onboardAndReadDeviceLicenseInfo('dev.b', 'Usaha Perangkat B');
+
+    expect(devA.deviceId).not.toBe(devB.deviceId);
+    expect(devA.deviceKey).not.toBe(devB.deviceKey);
+    expect(devA.vendorSeal).toBe(devB.vendorSeal);
+    expect(devA.vendorSeal).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
   });
 });

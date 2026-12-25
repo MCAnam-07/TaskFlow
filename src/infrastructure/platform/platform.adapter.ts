@@ -4,10 +4,14 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
 import type { LocalNotificationPayload, PlatformAdapter } from '@/domain/ports/platform.port';
-import { bytesToBase64 } from '@/infrastructure/crypto/crypto.service';
-import { generateUuid } from '@/presentation/lib/utils';
+import { bytesToBase64, bytesToHex, randomBytes, sha256Hex } from '@/infrastructure/crypto/crypto.service';
 
 const DEVICE_ID_PREF_KEY = 'taskflow_device_id';
+const DEVICE_KEY_PREF_KEY = 'taskflow_device_key';
+
+function formatCodeGroups(prefix: string, hexUpper: string): string {
+  return `${prefix}-${hexUpper.slice(0, 4)}-${hexUpper.slice(4, 8)}-${hexUpper.slice(8, 12)}`;
+}
 
 export class DefaultPlatformAdapter implements PlatformAdapter {
   public readonly platform: 'web' | 'android';
@@ -46,8 +50,28 @@ export class DefaultPlatformAdapter implements PlatformAdapter {
   public async getDeviceId(): Promise<string> {
     const existing = await this.getPreference(DEVICE_ID_PREF_KEY);
     if (existing) return existing;
-    const created = `TFDEV-${generateUuid().slice(0, 12).toUpperCase()}`;
+    const hex = bytesToHex(randomBytes(6)).toUpperCase();
+    const created = formatCodeGroups('TFDEV', hex);
     await this.setPreference(DEVICE_ID_PREF_KEY, created);
+    return created;
+  }
+
+  /**
+   * Generates a unique per-device cryptographic key fingerprint (TFKEY-XXXX-XXXX-XXXX)
+   * derived from 256 bits of local device entropy. Always unique across different devices.
+   */
+  public async getDeviceKey(): Promise<string> {
+    const existing = await this.getPreference(DEVICE_KEY_PREF_KEY);
+    if (existing) return existing;
+    const rawSecretHex = bytesToHex(randomBytes(32));
+    let fingerprintHex: string;
+    try {
+      fingerprintHex = (await sha256Hex(`taskflow-device-key:${rawSecretHex}`)).toUpperCase();
+    } catch {
+      fingerprintHex = rawSecretHex.toUpperCase();
+    }
+    const created = formatCodeGroups('TFKEY', fingerprintHex);
+    await this.setPreference(DEVICE_KEY_PREF_KEY, created);
     return created;
   }
 

@@ -3,9 +3,11 @@ import {
   Building2,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   Database,
   Download,
   FileUp,
+  Fingerprint,
   KeyRound,
   Lock,
   Plus,
@@ -762,99 +764,217 @@ export const SettingsPage: React.FC = () => {
         </div>
       ) : tab === 'license' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-[#20A88A]" /> Status Lisensi Offline
-              </CardTitle>
-              <CardDescription>
-                Verifikasi tanda tangan digital ECDSA P-256 100% lokal (hanya public key tertanam di aplikasi).
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              {licenseStatus && (
-                <>
-                  <div className="rounded-xl bg-[#102D46] text-white p-4 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-base font-bold">{licenseStatus.policy.capabilities.label}</span>
-                      <Badge variant={licenseStatus.policy.status === 'active' ? 'teal' : 'amber'}>
-                        {licenseStatus.policy.status.toUpperCase()}
-                      </Badge>
-                    </div>
-                    {licenseStatus.record && (
-                      <p className="text-[11px] text-[#DFF5EF]">
-                        Pemegang: <strong>{licenseStatus.record.licensee_name}</strong> • ID:{' '}
-                        <span className="font-mono">{licenseStatus.record.license_id}</span> • Berlaku:{' '}
-                        {licenseStatus.record.expires_at
-                          ? formatDate(licenseStatus.record.expires_at, tz)
-                          : 'Selamanya (Lifetime)'}
-                      </p>
-                    )}
-                    <p className="text-[11px] text-slate-300">
-                      ID Perangkat: <span className="font-mono">{licenseStatus.currentDeviceId}</span>
-                    </p>
-                    <p className="text-[11px] text-slate-300">
-                      Public Key Aplikasi:{' '}
-                      <span className="font-mono font-semibold text-[#DFF5EF]" data-testid="app-pubkey-fingerprint">
-                        {licenseStatus.publicKeyFingerprint}
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-slate-300">
-                      Batas: {licenseStatus.policy.capabilities.maxBusinesses} Usaha •{' '}
-                      {licenseStatus.policy.capabilities.maxMembersPerBusiness} Anggota •{' '}
-                      {licenseStatus.policy.capabilities.maxActiveAutomationRules} Aturan Otomasi •{' '}
-                      {licenseStatus.policy.capabilities.maxDevices} Perangkat
-                    </p>
-                  </div>
-
-                  {licenseStatus.policy.warningMessage && (
-                    <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3 text-amber-900 dark:text-amber-200">
-                      {licenseStatus.policy.warningMessage}
-                    </div>
-                  )}
-
-                  <p className="text-[11px] text-muted-foreground">
-                    <strong>Kebijakan Non-Lockout:</strong> Meskipun lisensi bermasalah atau kedaluwarsa,
-                    Anda selalu tetap dapat membaca, mengekspor, backup, dan memulihkan data usaha Anda.
-                  </p>
-
-                  {licenseStatus.activations.length > 0 && (
-                    <div className="space-y-1.5 pt-2 border-t border-border">
-                      <p className="font-bold">Aktivasi Perangkat ({licenseStatus.activations.length})</p>
-                      {licenseStatus.activations.map((a) => (
-                        <div key={a.id} className="flex items-center justify-between rounded-lg border border-border p-2">
-                          <div>
-                            <p className="font-semibold">{a.device_name} ({a.platform})</p>
-                            <p className="text-[10px] font-mono text-muted-foreground">{a.device_id}</p>
-                          </div>
-                          {a.is_active && canManageLicense ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={async () => {
-                                const ctx = getAuthContext();
-                                if (!container || !ctx) return;
-                                setLicenseStatus(await container.license.deactivateDeviceForTransfer(ctx, a.id));
-                                notify({ type: 'info', title: 'Perangkat dinonaktifkan untuk transfer lisensi' });
-                              }}
-                            >
-                              Transfer
-                            </Button>
-                          ) : (
-                            <Badge variant="neutral">Nonaktif</Badge>
-                          )}
+          <div className="space-y-4">
+            {/* Unique Per-Device Identity Card */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <Fingerprint className="h-4 w-4 text-[#20A88A]" /> Identitas Unik Perangkat Ini
+                </CardTitle>
+                <CardDescription>
+                  Dibuat unik untuk setiap perangkat. Kirimkan kode ini ke penjual/admin untuk menerbitkan lisensi khusus perangkat Anda di <strong>License Generator Admin</strong>.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {licenseStatus && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-lg border border-border bg-muted/40 p-3">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            ID Perangkat (Unik)
+                          </span>
+                          <button
+                            type="button"
+                            className="text-[#20A88A] hover:underline inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(licenseStatus.currentDeviceId);
+                              notify({ type: 'success', title: 'ID Perangkat disalin' });
+                            }}
+                          >
+                            <Copy className="h-3 w-3" /> Salin
+                          </button>
                         </div>
-                      ))}
+                        <p
+                          className="font-mono font-bold text-sm text-foreground mt-1 break-all"
+                          data-testid="device-unique-id"
+                        >
+                          {licenseStatus.currentDeviceId}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg border border-border bg-muted/40 p-3">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Device Key (Unik)
+                          </span>
+                          <button
+                            type="button"
+                            className="text-[#20A88A] hover:underline inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(licenseStatus.currentDeviceKey);
+                              notify({ type: 'success', title: 'Device Key disalin' });
+                            }}
+                          >
+                            <Copy className="h-3 w-3" /> Salin
+                          </button>
+                        </div>
+                        <p
+                          className="font-mono font-bold text-sm text-[#20A88A] mt-1 break-all"
+                          data-testid="device-unique-key"
+                        >
+                          {licenseStatus.currentDeviceKey}
+                        </p>
+                      </div>
                     </div>
-                  )}
-                </>
-              )}
-            </CardContent>
-          </Card>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="accent"
+                        data-testid="btn-copy-device-request"
+                        onClick={async () => {
+                          if (!container) return;
+                          const req = await container.license.buildDeviceRequestCode(
+                            activeBusiness?.name ?? 'UMKM',
+                          );
+                          await navigator.clipboard.writeText(req.requestCode);
+                          notify({
+                            type: 'success',
+                            title: 'Kode Permintaan Lisensi disalin',
+                            description: 'Tempel kode TFREQ ini di License Generator Admin untuk mengikat lisensi ke perangkat ini.',
+                          });
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Salin Kode Permintaan (TFREQ)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={async () => {
+                          if (!container) return;
+                          const req = await container.license.buildDeviceRequestCode(
+                            activeBusiness?.name ?? 'UMKM',
+                          );
+                          await navigator.clipboard.writeText(req.whatsappMessage);
+                          notify({
+                            type: 'success',
+                            title: 'Pesan permintaan WhatsApp disalin',
+                            description: 'Kirim ke penjual untuk mendapatkan file .tflowlic.json.',
+                          });
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Salin Pesan WA ke Penjual
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Active License Status Card */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#20A88A]" /> Status Lisensi Offline
+                </CardTitle>
+                <CardDescription>
+                  Verifikasi tanda tangan digital ECDSA P-256 100% lokal tanpa server aktivasi.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {licenseStatus && (
+                  <>
+                    <div className="rounded-xl bg-[#102D46] text-white p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-base font-bold">{licenseStatus.policy.capabilities.label}</span>
+                        <Badge variant={licenseStatus.policy.status === 'active' ? 'teal' : 'amber'}>
+                          {licenseStatus.policy.status.toUpperCase()}
+                        </Badge>
+                      </div>
+                      {licenseStatus.record && (
+                        <p className="text-[11px] text-[#DFF5EF]">
+                          Pemegang: <strong>{licenseStatus.record.licensee_name}</strong> • ID:{' '}
+                          <span className="font-mono">{licenseStatus.record.license_id}</span> • Berlaku:{' '}
+                          {licenseStatus.record.expires_at
+                            ? formatDate(licenseStatus.record.expires_at, tz)
+                            : 'Selamanya (Lifetime)'}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-slate-300">
+                        Mode Penguncian:{' '}
+                        <strong>
+                          {licenseStatus.boundDeviceIds.length > 0
+                            ? `Terkunci ke ${licenseStatus.boundDeviceIds.length} perangkat terdaftar`
+                            : 'Multi-perangkat (tidak dikunci ke Device ID tertentu)'}
+                        </strong>
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        Batas: {licenseStatus.policy.capabilities.maxBusinesses} Usaha •{' '}
+                        {licenseStatus.policy.capabilities.maxMembersPerBusiness} Anggota •{' '}
+                        {licenseStatus.policy.capabilities.maxActiveAutomationRules} Aturan Otomasi •{' '}
+                        {licenseStatus.policy.capabilities.maxDevices} Perangkat
+                      </p>
+                      <div className="pt-1.5 mt-1.5 border-t border-white/15 text-[10px] text-slate-300/90">
+                        Kunci Verifikasi Penerbit (Vendor Seal):{' '}
+                        <span className="font-mono font-semibold text-[#DFF5EF]" data-testid="app-pubkey-fingerprint">
+                          {licenseStatus.publicKeyFingerprint}
+                        </span>{' '}
+                        — sama di seluruh instalasi resmi penerbit ini (cocokkan dengan Fingerprint di License Generator Admin).
+                      </div>
+                    </div>
+
+                    {licenseStatus.policy.warningMessage && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3 text-amber-900 dark:text-amber-200">
+                        {licenseStatus.policy.warningMessage}
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-muted-foreground">
+                      <strong>Kebijakan Non-Lockout:</strong> Meskipun lisensi bermasalah atau kedaluwarsa,
+                      Anda selalu tetap dapat membaca, mengekspor, backup, dan memulihkan data usaha Anda.
+                    </p>
+
+                    {licenseStatus.activations.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-border">
+                        <p className="font-bold">Aktivasi Perangkat ({licenseStatus.activations.length})</p>
+                        {licenseStatus.activations.map((a) => (
+                          <div key={a.id} className="flex items-center justify-between rounded-lg border border-border p-2">
+                            <div>
+                              <p className="font-semibold">{a.device_name} ({a.platform})</p>
+                              <p className="text-[10px] font-mono text-muted-foreground">{a.device_id}</p>
+                            </div>
+                            {a.is_active && canManageLicense ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={async () => {
+                                  const ctx = getAuthContext();
+                                  if (!container || !ctx) return;
+                                  setLicenseStatus(await container.license.deactivateDeviceForTransfer(ctx, a.id));
+                                  notify({ type: 'info', title: 'Perangkat dinonaktifkan untuk transfer lisensi' });
+                                }}
+                              >
+                                Transfer
+                              </Button>
+                            ) : (
+                              <Badge variant="neutral">Nonaktif</Badge>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          </div>
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Impor File Lisensi Offline (.tflowlic.json)</CardTitle>
+              <CardTitle className="text-sm">Impor &amp; Aktifkan Lisensi Offline (.tflowlic.json)</CardTitle>
               <CardDescription>
                 Lampirkan file <code>.tflowlic.json</code> / <code>.json</code> atau tempel kode JSON lisensi Anda — 100% offline.
               </CardDescription>
@@ -988,10 +1108,10 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
 
-                {/* Instant JSON Structure Preview */}
+                {/* Instant JSON Structure & Device Binding Preview */}
                 {licenseJsonInput.trim() && (
                   licenseDraftPreview ? (
-                    <div className="rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] space-y-0.5">
+                    <div className="rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] space-y-1">
                       <p className="font-bold text-foreground">
                         Pratinjau JSON Terbaca — {licenseDraftPreview.payload.license_id}
                       </p>
@@ -1002,6 +1122,26 @@ export const SettingsPage: React.FC = () => {
                           ? formatDate(licenseDraftPreview.payload.expires_at, tz)
                           : 'Selamanya'}
                       </p>
+                      {Array.isArray(licenseDraftPreview.payload.allowed_device_ids) &&
+                        licenseDraftPreview.payload.allowed_device_ids.length > 0 && (
+                          <p
+                            className={
+                              licenseStatus &&
+                              licenseDraftPreview.payload.allowed_device_ids
+                                .map((s) => s.toUpperCase())
+                                .includes(licenseStatus.currentDeviceId.toUpperCase())
+                                ? 'text-[#0f5c4b] dark:text-[#6ee7cb] font-semibold'
+                                : 'text-red-600 dark:text-red-300 font-semibold'
+                            }
+                          >
+                            {licenseStatus &&
+                            licenseDraftPreview.payload.allowed_device_ids
+                              .map((s) => s.toUpperCase())
+                              .includes(licenseStatus.currentDeviceId.toUpperCase())
+                              ? `✓ Cocok dengan ID Perangkat ini (${licenseStatus.currentDeviceId})`
+                              : `✗ Terkunci untuk perangkat: ${licenseDraftPreview.payload.allowed_device_ids.join(', ')} (tidak cocok dengan perangkat ini)`}
+                          </p>
+                        )}
                     </div>
                   ) : (
                     <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">

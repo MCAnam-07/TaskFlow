@@ -31,7 +31,18 @@ npm run license:keygen
 ```
 Salin isi `tools/license-issuer/keys/taskflow.public.jwk.json` ke `src/infrastructure/crypto/license-public-key.ts` sebelum build rilis. Simpan `taskflow.private.jwk.json` secara aman dan terpisah (file ini otomatis diabaikan oleh `.gitignore`).
 
-### Menerbitkan File Lisensi Pelanggan
+### Opsi A: Menggunakan License Generator Admin GUI (Tanpa Terminal)
+Jalankan server lokal (hanya `127.0.0.1`, 100% offline):
+```bash
+npm run license:admin
+```
+Lalu buka `http://127.0.0.1:4310` di browser komputer Anda:
+1. Pada tab **Kunci Vendor (Keypair)**, buat pasangan kunci baru atau muat `taskflow.private.jwk.json` Anda.
+2. Pada tab **Terbitkan Lisensi Pembeli**, pilih paket (*Personal* / *Business* / *Business Plus*), isi nama & email pembeli, pilih masa berlaku (30 hari / 1 tahun / Lifetime / custom), lalu klik **Generate & Tanda Tangani Lisensi**.
+3. Unduh file `.tflowlic.json` dan salin template pesan WhatsApp siap kirim untuk pembeli.
+4. Pantau & ekspor rekap penjualan CSV di tab **Riwayat Penerbitan**, serta uji file lisensi di tab **Verifikasi File Lisensi**.
+
+### Opsi B: Menggunakan CLI — Menerbitkan File Lisensi Pelanggan
 ```bash
 node tools/license-issuer/issue-license.mjs \
   --private-key tools/license-issuer/keys/taskflow.private.jwk.json \

@@ -16,7 +16,8 @@
     "cap:sync": "npx cap sync android",
     "android:build": "npm run build && npx cap sync android && ./android/gradlew -p android assembleDebug",
     "license:keygen": "node tools/license-issuer/generate-keypair.mjs",
-    "license:issue": "node tools/license-issuer/issue-license.mjs"
+    "license:issue": "node tools/license-issuer/issue-license.mjs",
+    "license:admin": "node tools/license-issuer/serve-admin.mjs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",

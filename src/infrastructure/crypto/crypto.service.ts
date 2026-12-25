@@ -39,10 +39,12 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
+  const cleaned = b64.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = cleaned.padEnd(cleaned.length + ((4 - (cleaned.length % 4)) % 4), '=');
   if (typeof Buffer !== 'undefined') {
-    return new Uint8Array(Buffer.from(b64, 'base64'));
+    return new Uint8Array(Buffer.from(padded, 'base64'));
   }
-  const binary = atob(b64);
+  const binary = atob(padded);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     out[i] = binary.charCodeAt(i);
@@ -245,20 +247,81 @@ export function canonicalJsonStringify(value: unknown): string {
   return `{${entries.join(',')}}`;
 }
 
+export interface SignatureVerificationResult {
+  valid: boolean;
+  reason?:
+    | 'no_webcrypto'
+    | 'invalid_public_key'
+    | 'invalid_signature_encoding'
+    | 'signature_mismatch'
+    | 'unknown_error';
+  detail?: string;
+}
+
 /**
- * Offline asymmetric ECDSA P-256 signature verification (VERIFY ONLY — no private key ever handled here).
+ * Computes a short deterministic fingerprint (e.g. "A1B2-C3D4-E5F6") of an ECDSA P-256 public key
+ * so users and vendors can compare whether the app and license issuer use the same keypair.
  */
-export async function verifyEcdsaP256Signature(
+export async function getPublicKeyFingerprint(publicKeyJwk: JsonWebKey): Promise<string> {
+  const canonical = canonicalJsonStringify({
+    crv: publicKeyJwk.crv,
+    kty: publicKeyJwk.kty,
+    x: publicKeyJwk.x,
+    y: publicKeyJwk.y,
+  });
+  try {
+    const hex = (await sha256Hex(canonical)).toUpperCase();
+    return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+  } catch {
+    return String(publicKeyJwk.x ?? '').slice(0, 12).toUpperCase();
+  }
+}
+
+/**
+ * Offline asymmetric ECDSA P-256 signature verification with explicit diagnostic reasons
+ * (VERIFY ONLY — no private key ever handled here).
+ */
+export async function verifyEcdsaP256SignatureDetailed(
   canonicalPayload: string,
   signatureBase64: string,
   publicKeyJwk: JsonWebKey,
-): Promise<boolean> {
+): Promise<SignatureVerificationResult> {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
+    return {
+      valid: false,
+      reason: 'no_webcrypto',
+      detail: 'Web Crypto API (crypto.subtle) tidak tersedia pada koneksi HTTP non-localhost.',
+    };
+  }
+  if ('d' in publicKeyJwk && publicKeyJwk.d) {
+    return {
+      valid: false,
+      reason: 'invalid_public_key',
+      detail: 'Kunci publik tidak boleh mengandung komponen private key.',
+    };
+  }
+
+  let sigBytes: Uint8Array;
   try {
-    if ('d' in publicKeyJwk && publicKeyJwk.d) {
-      throw new IntegrityError('Kunci publik tidak boleh mengandung komponen private key.');
+    sigBytes = base64ToBytes(signatureBase64);
+    if (sigBytes.byteLength < 32) {
+      return {
+        valid: false,
+        reason: 'invalid_signature_encoding',
+        detail: 'Data signatureBase64 terlalu pendek atau terpotong saat disalin.',
+      };
     }
-    const subtle = getSubtle();
-    const publicKey = await subtle.importKey(
+  } catch {
+    return {
+      valid: false,
+      reason: 'invalid_signature_encoding',
+      detail: 'Format Base64 pada signatureBase64 tidak valid atau rusak saat disalin.',
+    };
+  }
+
+  let publicKey: CryptoKey;
+  try {
+    publicKey = await globalThis.crypto.subtle.importKey(
       'jwk',
       {
         kty: publicKeyJwk.kty,
@@ -271,15 +334,44 @@ export async function verifyEcdsaP256Signature(
       false,
       ['verify'],
     );
-    const sigBytes = base64ToBytes(signatureBase64);
+  } catch (err) {
+    return {
+      valid: false,
+      reason: 'invalid_public_key',
+      detail: err instanceof Error ? err.message : 'Gagal memuat public key aplikasi.',
+    };
+  }
+
+  try {
     const payloadBytes = new TextEncoder().encode(canonicalPayload);
-    return await subtle.verify(
+    const ok = await globalThis.crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },
       publicKey,
       toArrayBuffer(sigBytes),
       payloadBytes,
     );
-  } catch {
-    return false;
+    return ok ? { valid: true } : { valid: false, reason: 'signature_mismatch' };
+  } catch (err) {
+    return {
+      valid: false,
+      reason: 'unknown_error',
+      detail: err instanceof Error ? err.message : 'Gagal menjalankan verifikasi tanda tangan.',
+    };
   }
+}
+
+/**
+ * Offline asymmetric ECDSA P-256 signature verification (VERIFY ONLY — no private key ever handled here).
+ */
+export async function verifyEcdsaP256Signature(
+  canonicalPayload: string,
+  signatureBase64: string,
+  publicKeyJwk: JsonWebKey,
+): Promise<boolean> {
+  const res = await verifyEcdsaP256SignatureDetailed(
+    canonicalPayload,
+    signatureBase64,
+    publicKeyJwk,
+  );
+  return res.valid;
 }

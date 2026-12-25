@@ -81,6 +81,12 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await expect(page.getByText('Enkripsi AES-256-GCM (Direkomendasikan)')).toBeVisible();
       await page.getByTestId('settings-tab-license').click();
       await expect(page.getByText('Status Lisensi Offline')).toBeVisible();
+      await expect(page.getByTestId('app-pubkey-fingerprint')).toBeVisible();
+
+      // Test pasting a tampered/invalid JSON shows clear inline error feedback
+      await page.getByTestId('license-json-textarea').fill('{"formatVersion":1,"algorithm":"ECDSA-P256-SHA256","payload":{"license_id":"TFL-FAKE","product":"TaskFlow UMKM","tier":"business_plus","licensee_name":"Test","licensee_email":"","max_businesses":99,"max_members":99,"max_devices":5,"issued_at":"2026-01-01T00:00:00.000Z","expires_at":null,"transfer_policy":""},"signatureBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}');
+      await page.getByTestId('btn-activate-license').click();
+      await expect(page.getByTestId('license-feedback-banner')).toContainText(/tidak cocok dengan Public Key aplikasi/i);
     }
   });
 });

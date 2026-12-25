@@ -656,7 +656,7 @@
               </div>
               <div class="field">
                 <label for="verify-lic-file">Unggah File <code>.tflowlic.json</code></label>
-                <input type="file" id="verify-lic-file" accept=".json" />
+                <input type="file" id="verify-lic-file" accept=".json,.tflowlic,.txt,application/json,text/plain" />
               </div>
               <div class="field">
                 <label for="verify-lic-text">Atau Tempel Isi JSON Lisensi</label>
@@ -813,11 +813,27 @@
           setTimeout(() => URL.revokeObjectURL(url), 2000);
         }
 
-        function updateKeyUi() {
+        async function computePublicKeyFingerprint(pubJwk) {
+          const canonical = canonicalJsonStringify({
+            crv: pubJwk.crv,
+            kty: pubJwk.kty,
+            x: pubJwk.x,
+            y: pubJwk.y,
+          });
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+          const hex = Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('')
+            .toUpperCase();
+          return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+        }
+
+        async function updateKeyUi() {
           const pill = $('key-status-pill');
           const hasKey = Boolean(activePrivateKey && activePublicJwk);
           if (hasKey) {
-            pill.textContent = 'Kunci Privat Aktif • Siap Terbitkan Lisensi';
+            const fp = await computePublicKeyFingerprint(activePublicJwk);
+            pill.textContent = `Kunci Aktif • Fingerprint: ${fp}`;
             pill.classList.add('ready');
             $('need-key-banner').classList.add('hidden');
             $('btn-generate-license').disabled = false;
@@ -825,6 +841,7 @@
             $('btn-download-public').disabled = false;
             $('btn-copy-pubkey-snippet').disabled = false;
             $('public-key-snippet').textContent =
+              `// Public Key Fingerprint: ${fp}\n` +
               `export const EMBEDDED_LICENSE_PUBLIC_KEY_JWK: JsonWebKey = {\n` +
               `  kty: 'EC',\n` +
               `  crv: 'P-256',\n` +
@@ -860,7 +877,7 @@
             y: jwk.y,
             ext: true,
           };
-          updateKeyUi();
+          await updateKeyUi();
           showToast('Kunci privat vendor berhasil dimuat ke memori lokal.');
         }
 

@@ -6,8 +6,11 @@ import './index.css';
 
 // Register offline-first PWA service worker when supported (Web/PWA builds)
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({
+  const updateSW = registerSW({
     immediate: true,
+    onNeedRefresh() {
+      void updateSW(true);
+    },
     onOfflineReady() {
       // Assets precached and ready for offline launch
     },

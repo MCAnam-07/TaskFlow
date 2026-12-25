@@ -148,7 +148,17 @@ describe('Phase 5 & Security: Backup AES-256-GCM, Restore Preview, Offline Licen
     expect(status.policy.status).toBe('active');
     expect(status.isCurrentDeviceActivated).toBe(true);
 
-    // 2. Tampered license payload (changed tier after signing) MUST fail verification
+    // 1b. License copied with UTF-8 BOM, Markdown code fences, extra surrounding text, and newline inside signatureBase64
+    const messyWrapped =
+      '\uFEFFBerikut lisensi Anda:\n```json\n' +
+      validLicJson.replace('"signatureBase64":"', '"signatureBase64":"  \n') +
+      '\n```\nTerima kasih!';
+    const messyStatus = await container.license.importAndActivateLicense(ctx, messyWrapped);
+    expect(messyStatus.policy.tier).toBe('business_plus');
+    expect(messyStatus.policy.status).toBe('active');
+    expect(messyStatus.publicKeyFingerprint).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+    // 2. Tampered license payload (changed tier after signing) MUST fail verification with fingerprint diagnostic
     const tamperedObj = JSON.parse(validLicJson);
     tamperedObj.payload.max_devices = 9999;
     await expect(

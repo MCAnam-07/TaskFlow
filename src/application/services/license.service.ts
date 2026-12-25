@@ -14,7 +14,8 @@ import {
 } from '@/domain/services/domain-calculators';
 import {
   canonicalJsonStringify,
-  verifyEcdsaP256Signature,
+  getPublicKeyFingerprint,
+  verifyEcdsaP256SignatureDetailed,
 } from '@/infrastructure/crypto/crypto.service';
 import { EMBEDDED_LICENSE_PUBLIC_KEY_JWK } from '@/infrastructure/crypto/license-public-key';
 import { GlobalRepository } from '@/infrastructure/repositories/base.repository';
@@ -47,7 +48,57 @@ export interface LicenseStatusSummary {
   activations: DeviceActivation[];
   currentDeviceId: string;
   isCurrentDeviceActivated: boolean;
+  publicKeyFingerprint: string;
   auditLogs: LicenseAuditLog[];
+}
+
+/**
+ * Sanitizes pasted or uploaded license JSON text:
+ * - Strips UTF-8 BOM
+ * - Removes surrounding Markdown code fences (```json ... ```)
+ * - Normalizes curly/smart quotes from mobile/WhatsApp copy-paste
+ * - Extracts the outer JSON object if accidental surrounding text was copied
+ */
+export function normalizeLicenseJsonInput(raw: string): string {
+  let text = raw.replace(/^\uFEFF/, '').trim();
+  // Strip optional markdown code fences
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  // Normalize smart quotes often introduced by chat/mobile editors
+  text = text.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    text = text.slice(firstBrace, lastBrace + 1);
+  }
+  // Collapse accidental literal line breaks or whitespace inside signatureBase64 (common on mobile/WhatsApp copy-paste)
+  text = text.replace(
+    /"signatureBase64"\s*:\s*"([^"]*)"/g,
+    (_m, sigVal: string) => `"signatureBase64":"${sigVal.replace(/[\r\n\t\s]+/g, '')}"`,
+  );
+  return text.trim();
+}
+
+export function parseLicenseFileDraft(raw: string): SignedLicenseFile | null {
+  try {
+    const cleaned = normalizeLicenseJsonInput(raw);
+    const parsed = JSON.parse(cleaned) as SignedLicenseFile;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.payload &&
+      typeof parsed.payload === 'object' &&
+      typeof parsed.signatureBase64 === 'string'
+    ) {
+      return {
+        ...parsed,
+        signatureBase64: parsed.signatureBase64.replace(/\s+/g, ''),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export class LicenseService {
@@ -72,12 +123,14 @@ export class LicenseService {
   }
 
   public async getLicenseStatus(): Promise<LicenseStatusSummary> {
-    const [records, activations, auditLogs, currentDeviceId] = await Promise.all([
-      this.licenseRepo.getAll(),
-      this.activationRepo.getAll(),
-      this.auditRepo.getAll(),
-      this.platform.getDeviceId(),
-    ]);
+    const [records, activations, auditLogs, currentDeviceId, publicKeyFingerprint] =
+      await Promise.all([
+        this.licenseRepo.getAll(),
+        this.activationRepo.getAll(),
+        this.auditRepo.getAll(),
+        this.platform.getDeviceId(),
+        getPublicKeyFingerprint(this.publicKeyJwk),
+      ]);
 
     const latest = records.sort((a, b) => b.verified_at.localeCompare(a.verified_at))[0] ?? null;
     const policy = evaluateLicensePolicy(latest);
@@ -94,6 +147,7 @@ export class LicenseService {
       activations: activeForRecord.sort((a, b) => b.activated_at.localeCompare(a.activated_at)),
       currentDeviceId,
       isCurrentDeviceActivated,
+      publicKeyFingerprint,
       auditLogs: auditLogs.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50),
     };
   }
@@ -109,13 +163,24 @@ export class LicenseService {
     assertPermission(ctx, 'license:manage');
     const deviceId = await this.platform.getDeviceId();
     const deviceName = this.platform.getDeviceName();
+    const publicKeyFingerprint = await getPublicKeyFingerprint(this.publicKeyJwk);
 
+    const normalizedText = normalizeLicenseJsonInput(rawLicenseJson);
     let file: SignedLicenseFile;
     try {
-      file = JSON.parse(rawLicenseJson) as SignedLicenseFile;
+      file = JSON.parse(normalizedText) as SignedLicenseFile;
     } catch {
-      await this.logLicenseAudit(null, deviceId, 'validation_failed', 'error', 'File lisensi bukan JSON valid.', ctx.userId);
-      throw new IntegrityError('File lisensi tidak valid (gagal parsing JSON).');
+      await this.logLicenseAudit(
+        null,
+        deviceId,
+        'validation_failed',
+        'error',
+        'File atau teks lisensi bukan JSON valid.',
+        ctx.userId,
+      );
+      throw new IntegrityError(
+        'Format JSON lisensi tidak valid. Pastikan seluruh isi file .tflowlic.json tersalin utuh dari tanda "{" hingga "}".',
+      );
     }
 
     if (
@@ -123,7 +188,8 @@ export class LicenseService {
       file.algorithm !== 'ECDSA-P256-SHA256' ||
       !file.payload ||
       file.payload.product !== 'TaskFlow UMKM' ||
-      !file.signatureBase64
+      typeof file.signatureBase64 !== 'string' ||
+      !file.signatureBase64.trim()
     ) {
       await this.logLicenseAudit(
         file?.payload?.license_id ?? null,
@@ -133,28 +199,44 @@ export class LicenseService {
         'Struktur file lisensi tidak sesuai standar TaskFlow UMKM.',
         ctx.userId,
       );
-      throw new IntegrityError('Format file lisensi tidak dikenali.');
+      throw new IntegrityError(
+        'Struktur file lisensi tidak dikenali. Pastikan ini file resmi .tflowlic.json untuk TaskFlow UMKM (memiliki payload, algorithm ECDSA-P256-SHA256, dan signatureBase64).',
+      );
     }
 
+    const cleanSignature = file.signatureBase64.replace(/\s+/g, '');
     const canonicalPayload = canonicalJsonStringify(file.payload);
-    const sigValid = await verifyEcdsaP256Signature(
+    const sigCheck = await verifyEcdsaP256SignatureDetailed(
       canonicalPayload,
-      file.signatureBase64,
+      cleanSignature,
       this.publicKeyJwk,
     );
 
-    if (!sigValid) {
+    if (!sigCheck.valid) {
+      let friendlyMessage =
+        `Tanda tangan digital lisensi tidak cocok dengan Public Key aplikasi (Fingerprint: ${publicKeyFingerprint}). ` +
+        'Pastikan file lisensi asli, tidak diubah, dan aplikasi sudah menggunakan Public Key yang sama dengan penerbit lisensi.';
+
+      if (sigCheck.reason === 'no_webcrypto') {
+        friendlyMessage =
+          'Web Crypto API (crypto.subtle) tidak aktif di alamat HTTP ini. Buka aplikasi melalui http://localhost, HTTPS, atau aplikasi Android.';
+      } else if (sigCheck.reason === 'invalid_signature_encoding') {
+        friendlyMessage =
+          'Kode signatureBase64 pada file/salinan JSON rusak atau terpotong. Salin ulang seluruh isi JSON atau unggah file .tflowlic.json asli.';
+      }
+
       await this.logLicenseAudit(
         file.payload.license_id,
         deviceId,
         'validation_failed',
         'error',
-        'Verifikasi tanda tangan digital ECDSA P-256 GAGAL. Lisensi kemungkinan tidak asli atau dimodifikasi.',
+        `Verifikasi ECDSA P-256 GAGAL (${sigCheck.reason ?? 'mismatch'}, PubKey ${publicKeyFingerprint}).`,
         ctx.userId,
       );
-      throw new IntegrityError(
-        'Tanda tangan digital lisensi tidak valid. Pastikan file lisensi asli dan tidak diubah.',
-      );
+      throw new IntegrityError(friendlyMessage, {
+        reason: sigCheck.reason,
+        publicKeyFingerprint,
+      });
     }
 
     const isExpired =
@@ -171,7 +253,9 @@ export class LicenseService {
         const existing = existingAll.find((r) => r.license_id === file.payload.license_id);
 
         if (existing) {
-          savedRecord = await this.licenseRepo.update(existing.id, {
+          savedRecord = {
+            ...existing,
+            business_id: ctx.businessId,
             tier: file.payload.tier,
             status: isExpired ? 'expired' : 'active',
             licensee_name: file.payload.licensee_name,
@@ -182,10 +266,13 @@ export class LicenseService {
             issued_at: file.payload.issued_at,
             expires_at: file.payload.expires_at,
             raw_payload_json: canonicalPayload,
-            signature_base64: file.signatureBase64,
+            signature_base64: cleanSignature,
             verified_at: now,
             deleted_at: null,
-          });
+            updated_at: now,
+            version: existing.version + 1,
+          };
+          await this.storage.put('license_records', savedRecord);
         } else {
           savedRecord = await this.licenseRepo.create({
             business_id: ctx.businessId,
@@ -200,7 +287,7 @@ export class LicenseService {
             issued_at: file.payload.issued_at,
             expires_at: file.payload.expires_at,
             raw_payload_json: canonicalPayload,
-            signature_base64: file.signatureBase64,
+            signature_base64: cleanSignature,
             verified_at: now,
             created_by: ctx.userId,
           });

@@ -1,7 +1,11 @@
 import {
+  AlertTriangle,
   Building2,
+  CheckCircle2,
+  ClipboardPaste,
   Database,
   Download,
+  FileUp,
   KeyRound,
   Lock,
   Plus,
@@ -15,7 +19,10 @@ import {
   type RestoreConflictStrategy,
   type RestorePreview,
 } from '@/application/services/backup.service';
-import type { LicenseStatusSummary } from '@/application/services/license.service';
+import {
+  parseLicenseFileDraft,
+  type LicenseStatusSummary,
+} from '@/application/services/license.service';
 import { BUSINESS_CATEGORIES, INDONESIA_TIMEZONES } from '@/domain/constants/templates';
 import type {
   AuditLog,
@@ -39,7 +46,7 @@ import {
   Select,
   Switch,
 } from '@/presentation/components/ui/primitives';
-import { formatDateTime } from '@/presentation/lib/utils';
+import { formatDate, formatDateTime } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
 
 type SettingsTab = 'business' | 'security' | 'backup' | 'license' | 'audit';
@@ -52,6 +59,7 @@ export const SettingsPage: React.FC = () => {
   const businessSettings = useAppStore((s) => s.businessSettings);
   const getAuthContext = useAppStore((s) => s.getAuthContext);
   const refreshWorkspace = useAppStore((s) => s.refreshWorkspace);
+  const bumpRevision = useAppStore((s) => s.bumpRevision);
   const switchBusiness = useAppStore((s) => s.switchBusiness);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -99,6 +107,14 @@ export const SettingsPage: React.FC = () => {
   // License & Audit
   const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatusSummary | null>(null);
   const [licenseJsonInput, setLicenseJsonInput] = React.useState('');
+  const [licenseFileName, setLicenseFileName] = React.useState<string | null>(null);
+  const [licenseSubmitting, setLicenseSubmitting] = React.useState(false);
+  const [licenseFeedback, setLicenseFeedback] = React.useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [licenseDragging, setLicenseDragging] = React.useState(false);
+  const licenseFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [auditLogs, setAuditLogs] = React.useState<AuditLog[]>([]);
   const [schemaVersion, setSchemaVersion] = React.useState(2);
 
@@ -239,23 +255,116 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const readLicenseFileObject = async (file: File) => {
+    setLicenseFeedback(null);
+    try {
+      let text = '';
+      if (typeof file.text === 'function') {
+        text = await file.text();
+      } else {
+        text = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Gagal membaca isi file dari perangkat.'));
+          reader.readAsText(file, 'utf-8');
+        });
+      }
+      if (!text.trim()) {
+        setLicenseFeedback({
+          type: 'error',
+          message: `File "${file.name}" kosong. Pastikan Anda memilih file .tflowlic.json yang benar.`,
+        });
+        return;
+      }
+      setLicenseJsonInput(text);
+      setLicenseFileName(file.name);
+      notify({
+        type: 'info',
+        title: 'File lisensi berhasil dimuat',
+        description: `${file.name} siap diverifikasi. Klik "Verifikasi & Aktifkan Lisensi".`,
+      });
+    } catch (err) {
+      setLicenseFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal membaca file lisensi.',
+      });
+    }
+  };
+
+  const handlePasteLicenseClipboard = async () => {
+    setLicenseFeedback(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setLicenseFeedback({ type: 'error', message: 'Clipboard kosong. Salin kode JSON lisensi terlebih dahulu.' });
+        return;
+      }
+      setLicenseJsonInput(text);
+      setLicenseFileName(null);
+      notify({ type: 'info', title: 'JSON ditempel dari clipboard' });
+    } catch {
+      setLicenseFeedback({
+        type: 'error',
+        message: 'Browser memblokir akses clipboard otomatis. Tempel manual (Ctrl+V / tekan lama) pada kotak JSON di bawah.',
+      });
+    }
+  };
+
   const handleImportLicense = async (e: React.FormEvent) => {
     e.preventDefault();
     const ctx = getAuthContext();
-    if (!container || !ctx || !licenseJsonInput.trim()) return;
+    if (!container || !ctx) {
+      setLicenseFeedback({
+        type: 'error',
+        message: 'Sesi lokal tidak aktif. Muat ulang halaman lalu masuk kembali sebagai Owner.',
+      });
+      return;
+    }
+    if (!licenseJsonInput.trim()) {
+      setLicenseFeedback({
+        type: 'error',
+        message: 'Pilih file .tflowlic.json atau tempel kode JSON lisensi terlebih dahulu.',
+      });
+      return;
+    }
+
+    setLicenseSubmitting(true);
+    setLicenseFeedback(null);
     try {
       const updated = await container.license.importAndActivateLicense(ctx, licenseJsonInput);
       setLicenseStatus(updated);
       setLicenseJsonInput('');
+      setLicenseFileName(null);
+      bumpRevision();
+      const msg =
+        updated.policy.status === 'expired'
+          ? `Lisensi ${updated.record?.license_id ?? ''} terverifikasi namun telah kedaluwarsa. Data tetap dapat diakses & diekspor.`
+          : `Paket ${updated.policy.capabilities.label} (${updated.record?.license_id ?? ''}) berhasil diaktifkan secara offline di perangkat ini.`;
+      setLicenseFeedback({ type: 'success', message: msg });
       notify({
         type: 'success',
         title: 'Lisensi Offline Terverifikasi & Aktif!',
-        description: `Paket ${updated.policy.capabilities.label} berhasil diaktifkan di perangkat ini.`,
+        description: msg,
       });
     } catch (err) {
-      notify({ type: 'error', title: 'Verifikasi Lisensi Gagal', description: err instanceof Error ? err.message : undefined });
+      const msg = err instanceof Error ? err.message : 'Gagal memverifikasi file lisensi.';
+      setLicenseFeedback({ type: 'error', message: msg });
+      notify({ type: 'error', title: 'Verifikasi Lisensi Gagal', description: msg });
+      // Refresh licenseStatus so the newly logged failure in license_audit_logs appears immediately
+      try {
+        setLicenseStatus(await container.license.getLicenseStatus());
+      } catch {
+        // Ignore refresh error
+      }
+    } finally {
+      setLicenseSubmitting(false);
     }
   };
+
+  const licenseDraftPreview = React.useMemo(
+    () => (licenseJsonInput.trim() ? parseLicenseFileDraft(licenseJsonInput) : null),
+    [licenseJsonInput],
+  );
 
   return (
     <div className="space-y-5">
@@ -666,19 +775,35 @@ export const SettingsPage: React.FC = () => {
               {licenseStatus && (
                 <>
                   <div className="rounded-xl bg-[#102D46] text-white p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-base font-bold">{licenseStatus.policy.capabilities.label}</span>
                       <Badge variant={licenseStatus.policy.status === 'active' ? 'teal' : 'amber'}>
                         {licenseStatus.policy.status.toUpperCase()}
                       </Badge>
                     </div>
+                    {licenseStatus.record && (
+                      <p className="text-[11px] text-[#DFF5EF]">
+                        Pemegang: <strong>{licenseStatus.record.licensee_name}</strong> • ID:{' '}
+                        <span className="font-mono">{licenseStatus.record.license_id}</span> • Berlaku:{' '}
+                        {licenseStatus.record.expires_at
+                          ? formatDate(licenseStatus.record.expires_at, tz)
+                          : 'Selamanya (Lifetime)'}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-300">
                       ID Perangkat: <span className="font-mono">{licenseStatus.currentDeviceId}</span>
                     </p>
                     <p className="text-[11px] text-slate-300">
+                      Public Key Aplikasi:{' '}
+                      <span className="font-mono font-semibold text-[#DFF5EF]" data-testid="app-pubkey-fingerprint">
+                        {licenseStatus.publicKeyFingerprint}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-300">
                       Batas: {licenseStatus.policy.capabilities.maxBusinesses} Usaha •{' '}
                       {licenseStatus.policy.capabilities.maxMembersPerBusiness} Anggota •{' '}
-                      {licenseStatus.policy.capabilities.maxActiveAutomationRules} Aturan Otomasi
+                      {licenseStatus.policy.capabilities.maxActiveAutomationRules} Aturan Otomasi •{' '}
+                      {licenseStatus.policy.capabilities.maxDevices} Perangkat
                     </p>
                   </div>
 
@@ -730,32 +855,170 @@ export const SettingsPage: React.FC = () => {
           <Card>
             <CardHeader>
               <CardTitle className="text-sm">Impor File Lisensi Offline (.tflowlic.json)</CardTitle>
-              <CardDescription>Tidak memerlukan koneksi internet atau server aktivasi.</CardDescription>
+              <CardDescription>
+                Lampirkan file <code>.tflowlic.json</code> / <code>.json</code> atau tempel kode JSON lisensi Anda — 100% offline.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
+              {!canManageLicense && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    Hanya akun dengan peran <strong>Owner</strong> yang dapat mengaktifkan atau mengganti lisensi offline.
+                  </span>
+                </div>
+              )}
+
+              {licenseFeedback && (
+                <div
+                  role={licenseFeedback.type === 'error' ? 'alert' : 'status'}
+                  data-testid="license-feedback-banner"
+                  className={`rounded-lg border p-3 flex items-start gap-2 ${
+                    licenseFeedback.type === 'success'
+                      ? 'border-[#20A88A] bg-[#DFF5EF]/70 dark:bg-[#123d35]/60 text-[#0f5c4b] dark:text-[#6ee7cb]'
+                      : 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-200'
+                  }`}
+                >
+                  {licenseFeedback.type === 'success' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="break-words">{licenseFeedback.message}</span>
+                </div>
+              )}
+
               <form onSubmit={(e) => void handleImportLicense(e)} className="space-y-3">
-                <Input
-                  type="file"
-                  accept=".json"
-                  disabled={!canManageLicense}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const reader = new FileReader();
-                    reader.onload = () => setLicenseJsonInput(String(reader.result ?? ''));
-                    reader.readAsText(f);
+                {/* Drag-and-drop & File Picker Zone */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (canManageLicense) setLicenseDragging(true);
                   }}
-                />
-                <textarea
-                  rows={5}
-                  disabled={!canManageLicense}
-                  className="w-full rounded-lg border border-input bg-card p-2.5 font-mono text-[11px]"
-                  placeholder='Atau tempel isi file JSON lisensi bertanda tangan digital di sini...'
-                  value={licenseJsonInput}
-                  onChange={(e) => setLicenseJsonInput(e.target.value)}
-                />
-                <Button type="submit" variant="accent" className="w-full" disabled={!canManageLicense || !licenseJsonInput.trim()}>
-                  <ShieldCheck className="h-4 w-4" /> Verifikasi & Aktifkan Lisensi
+                  onDragLeave={() => setLicenseDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setLicenseDragging(false);
+                    if (!canManageLicense) return;
+                    const dropped = e.dataTransfer.files?.[0];
+                    if (dropped) void readLicenseFileObject(dropped);
+                  }}
+                  className={`rounded-xl border-2 border-dashed p-4 text-center transition ${
+                    licenseDragging
+                      ? 'border-[#20A88A] bg-[#DFF5EF]/50 dark:bg-[#123d35]/40'
+                      : 'border-border bg-muted/30'
+                  }`}
+                >
+                  <input
+                    ref={licenseFileInputRef}
+                    type="file"
+                    accept=".json,.tflowlic,.txt,application/json,text/plain"
+                    disabled={!canManageLicense}
+                    data-testid="license-file-input"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void readLicenseFileObject(f);
+                    }}
+                  />
+                  <FileUp className="h-6 w-6 mx-auto text-[#20A88A] mb-1.5" />
+                  <p className="font-semibold text-foreground">
+                    {licenseFileName
+                      ? `File siap diverifikasi: ${licenseFileName}`
+                      : 'Tarik file .tflowlic.json ke sini atau pilih dari perangkat'}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 mb-2.5">
+                    Mendukung file .tflowlic.json, .json, maupun .txt
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={!canManageLicense}
+                      onClick={() => licenseFileInputRef.current?.click()}
+                    >
+                      <Upload className="h-3.5 w-3.5" /> Pilih File Lisensi
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!canManageLicense}
+                      onClick={() => void handlePasteLicenseClipboard()}
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" /> Tempel Clipboard
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Direct JSON Paste Area */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <Label htmlFor="license-json-textarea" className="mb-0">
+                      Atau Tempel Kode JSON Lisensi
+                    </Label>
+                    {licenseJsonInput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLicenseJsonInput('');
+                          setLicenseFileName(null);
+                          setLicenseFeedback(null);
+                        }}
+                        className="text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        Bersihkan
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    id="license-json-textarea"
+                    data-testid="license-json-textarea"
+                    rows={6}
+                    disabled={!canManageLicense}
+                    className="w-full rounded-lg border border-input bg-card p-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    placeholder='{"formatVersion": 1, "algorithm": "ECDSA-P256-SHA256", "payload": { ... }, "signatureBase64": "..."}'
+                    value={licenseJsonInput}
+                    onChange={(e) => {
+                      setLicenseJsonInput(e.target.value);
+                      setLicenseFeedback(null);
+                    }}
+                  />
+                </div>
+
+                {/* Instant JSON Structure Preview */}
+                {licenseJsonInput.trim() && (
+                  licenseDraftPreview ? (
+                    <div className="rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] space-y-0.5">
+                      <p className="font-bold text-foreground">
+                        Pratinjau JSON Terbaca — {licenseDraftPreview.payload.license_id}
+                      </p>
+                      <p className="text-muted-foreground">
+                        Pemegang: <strong>{licenseDraftPreview.payload.licensee_name}</strong> • Paket:{' '}
+                        <strong className="uppercase">{licenseDraftPreview.payload.tier}</strong> • Berlaku:{' '}
+                        {licenseDraftPreview.payload.expires_at
+                          ? formatDate(licenseDraftPreview.payload.expires_at, tz)
+                          : 'Selamanya'}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                      Teks JSON belum terbaca lengkap. Pastikan seluruh blok JSON dari tanda &quot;&#123;&quot; hingga &quot;&#125;&quot; sudah tersalin.
+                    </p>
+                  )
+                )}
+
+                <Button
+                  type="submit"
+                  variant="accent"
+                  className="w-full"
+                  data-testid="btn-activate-license"
+                  disabled={!canManageLicense || !licenseJsonInput.trim() || licenseSubmitting}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {licenseSubmitting ? 'Memverifikasi & Mengaktifkan...' : 'Verifikasi & Aktifkan Lisensi'}
                 </Button>
               </form>
 

@@ -9,7 +9,7 @@
 export const EMBEDDED_LICENSE_PUBLIC_KEY_JWK: JsonWebKey = {
   kty: 'EC',
   crv: 'P-256',
-  x: 'G5Hhc6n2lHKuyBQvX8uLPxVN_qRYQytaq1sT8C9asyQ',
-  y: 'D0C69SyeUYZfIwKnRlnaEQGX9IfTCGOg_-4U3t2stM8',
+  x: 'a5velTxna064Bw3ylsGZokssvQQQupPKmJiE7lUl404',
+  y: 'xYq2RfTiyij-NjP1zoAqShBjaYnT7ltOXAfvp--eOhQ',
   ext: true,
 };

@@ -22,10 +22,12 @@ android/captures
 *.keystore
 *.jks
 
-# License private keys (NEVER commit private keys!)
+# License private keys & issued license files (NEVER commit private keys!)
 *.private.pem
 *.private.jwk
-tools/license-issuer/keys/*.private.*
+*.private.jwk.json
+tools/license-issuer/keys/
+*.tflowlic.json
 
 # Editor & OS
 .DS_Store

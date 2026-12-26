@@ -17,13 +17,18 @@ import {
   bytesToBase64,
   canonicalJsonStringify,
   getPublicKeyFingerprint,
+  sha256Hex,
   verifyEcdsaP256SignatureDetailed,
 } from '@/infrastructure/crypto/crypto.service';
-import { EMBEDDED_LICENSE_PUBLIC_KEY_JWK } from '@/infrastructure/crypto/license-public-key';
+import {
+  EMBEDDED_LICENSE_PUBLIC_KEY_JWK,
+  STRICT_ISSUER_KEY_ONLY,
+} from '@/infrastructure/crypto/license-public-key';
 import { GlobalRepository } from '@/infrastructure/repositories/base.repository';
 import { nowIso } from '@/presentation/lib/utils';
 
 const DEVICE_IDENTITY_SETTING_KEY = 'device_local_identity_v1';
+const ACTIVE_ISSUER_FP_SETTING_KEY = 'active_license_issuer_fp_v1';
 
 export interface DeviceIdentity {
   deviceId: string;
@@ -39,7 +44,15 @@ export interface DeviceActivationRequestPayload {
   device_name: string;
   platform: 'web' | 'android';
   business_name: string;
-  vendor_key_fp: string;
+  vendor_key_fp?: string;
+}
+
+export interface LicensePublicKeyJwk {
+  kty: 'EC';
+  crv: 'P-256';
+  x: string;
+  y: string;
+  ext?: boolean;
 }
 
 export interface SignedLicensePayload {
@@ -63,8 +76,12 @@ export interface SignedLicensePayload {
 export interface SignedLicenseFile {
   formatVersion: 1;
   algorithm: 'ECDSA-P256-SHA256';
+  /** Public-only ECDSA P-256 key embedded by License Generator Admin (never contains private key `d`). */
+  issuerPublicKey?: LicensePublicKeyJwk;
   payload: SignedLicensePayload;
   signatureBase64: string;
+  /** Optional SHA-256 hex integrity checksum over canonical envelope. */
+  integrityHash?: string;
 }
 
 export interface LicenseStatusSummary {
@@ -75,8 +92,73 @@ export interface LicenseStatusSummary {
   currentDeviceKey: string;
   isCurrentDeviceActivated: boolean;
   publicKeyFingerprint: string;
+  activeIssuerFingerprint: string | null;
+  strictIssuerOnly: boolean;
   boundDeviceIds: string[];
   auditLogs: LicenseAuditLog[];
+}
+
+function isValidBase64UrlCoord(val: unknown): val is string {
+  return typeof val === 'string' && /^[A-Za-z0-9_-]{40,50}$/.test(val);
+}
+
+/**
+ * Validates that a JWK is strictly a PUBLIC-ONLY ECDSA P-256 key.
+ * Immediately rejects any JWK containing private key component `d`.
+ */
+export function validateLicensePublicKeyJwk(raw: unknown): LicensePublicKeyJwk {
+  if (!raw || typeof raw !== 'object') {
+    throw new IntegrityError('Format Public Key Penerbit tidak valid (bukan objek JWK).');
+  }
+  const obj = raw as Record<string, unknown>;
+  if ('d' in obj && obj.d) {
+    throw new IntegrityError(
+      'File ditolak demi keamanan: kunci publik tidak boleh mengandung komponen Private Key (d).',
+    );
+  }
+  if (
+    obj.kty !== 'EC' ||
+    obj.crv !== 'P-256' ||
+    !isValidBase64UrlCoord(obj.x) ||
+    !isValidBase64UrlCoord(obj.y)
+  ) {
+    throw new IntegrityError(
+      'Public Key Penerbit bukan format ECDSA P-256 JWK yang valid.',
+    );
+  }
+  return {
+    kty: 'EC',
+    crv: 'P-256',
+    x: obj.x,
+    y: obj.y,
+    ext: true,
+  };
+}
+
+/**
+ * Computes deterministic SHA-256 integrity checksum for a signed license envelope.
+ */
+export async function computeLicenseIntegrityHash(input: {
+  algorithm: string;
+  issuerPublicKey?: LicensePublicKeyJwk;
+  payload: SignedLicensePayload;
+  signatureBase64: string;
+}): Promise<string> {
+  const envelope: Record<string, unknown> = {
+    algorithm: input.algorithm,
+    payload: input.payload,
+    signatureBase64: input.signatureBase64.replace(/\s+/g, ''),
+  };
+  if (input.issuerPublicKey) {
+    envelope.issuerPublicKey = {
+      crv: input.issuerPublicKey.crv,
+      ext: true,
+      kty: input.issuerPublicKey.kty,
+      x: input.issuerPublicKey.x,
+      y: input.issuerPublicKey.y,
+    };
+  }
+  return sha256Hex(canonicalJsonStringify(envelope));
 }
 
 /**
@@ -151,6 +233,8 @@ function normalizeIdList(ids?: string[]): string[] {
   return ids.map((s) => String(s).trim().toUpperCase()).filter(Boolean);
 }
 
+const VALID_TIERS = new Set<string>(['personal', 'business', 'business_plus']);
+
 export class LicenseService {
   private readonly storage: StorageAdapter;
   private readonly platform: PlatformAdapter;
@@ -159,11 +243,13 @@ export class LicenseService {
   private readonly auditRepo: GlobalRepository<'license_audit_logs'>;
   private readonly appSettingRepo: GlobalRepository<'app_settings'>;
   private readonly publicKeyJwk: JsonWebKey;
+  private readonly strictIssuerOnly: boolean;
 
   constructor(
     storage: StorageAdapter,
     platform: PlatformAdapter,
     publicKeyJwk: JsonWebKey = EMBEDDED_LICENSE_PUBLIC_KEY_JWK,
+    strictIssuerOnly: boolean = STRICT_ISSUER_KEY_ONLY,
   ) {
     this.storage = storage;
     this.platform = platform;
@@ -172,6 +258,7 @@ export class LicenseService {
     this.auditRepo = new GlobalRepository(storage, 'license_audit_logs');
     this.appSettingRepo = new GlobalRepository(storage, 'app_settings');
     this.publicKeyJwk = publicKeyJwk;
+    this.strictIssuerOnly = strictIssuerOnly;
   }
 
   /**
@@ -240,15 +327,17 @@ export class LicenseService {
       getPublicKeyFingerprint(this.publicKeyJwk),
     ]);
 
-    const requestCode = encodeDeviceRequestCode({
+    const reqPayload: DeviceActivationRequestPayload = {
       v: 1,
       device_id: identity.deviceId,
       device_key: identity.deviceKey,
       device_name: identity.deviceName,
       platform: identity.platform,
       business_name: businessName || 'UMKM',
-      vendor_key_fp: vendorPublicKeyFingerprint,
-    });
+      ...(this.strictIssuerOnly ? { vendor_key_fp: vendorPublicKeyFingerprint } : {}),
+    };
+
+    const requestCode = encodeDeviceRequestCode(reqPayload);
 
     const whatsappMessage =
       `Halo Admin TaskFlow UMKM, saya ingin aktivasi lisensi offline:\n` +
@@ -262,13 +351,14 @@ export class LicenseService {
   }
 
   public async getLicenseStatus(): Promise<LicenseStatusSummary> {
-    const [records, activations, auditLogs, identity, publicKeyFingerprint] =
+    const [records, activations, auditLogs, identity, publicKeyFingerprint, allSettings] =
       await Promise.all([
         this.licenseRepo.getAll(),
         this.activationRepo.getAll(),
         this.auditRepo.getAll(),
         this.getDeviceIdentity(),
         getPublicKeyFingerprint(this.publicKeyJwk),
+        this.appSettingRepo.getAll(),
       ]);
 
     const latest = records.sort((a, b) => b.verified_at.localeCompare(a.verified_at))[0] ?? null;
@@ -290,6 +380,21 @@ export class LicenseService {
       }
     }
 
+    const issuerSetting = allSettings.find((s) => s.key === ACTIVE_ISSUER_FP_SETTING_KEY);
+    let activeIssuerFingerprint: string | null = null;
+    if (latest) {
+      if (issuerSetting) {
+        try {
+          const parsed = JSON.parse(issuerSetting.value_json) as { fingerprint?: string };
+          activeIssuerFingerprint = parsed.fingerprint ?? null;
+        } catch {
+          activeIssuerFingerprint = publicKeyFingerprint;
+        }
+      } else {
+        activeIssuerFingerprint = publicKeyFingerprint;
+      }
+    }
+
     return {
       record: latest,
       policy,
@@ -298,6 +403,8 @@ export class LicenseService {
       currentDeviceKey: identity.deviceKey,
       isCurrentDeviceActivated,
       publicKeyFingerprint,
+      activeIssuerFingerprint,
+      strictIssuerOnly: this.strictIssuerOnly,
       boundDeviceIds,
       auditLogs: auditLogs.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50),
     };
@@ -305,15 +412,24 @@ export class LicenseService {
 
   /**
    * Verifies and imports an offline digitally signed license file (.tflowlic.json).
-   * Enforces BOTH ECDSA P-256 vendor signature AND per-device binding (allowed_device_ids / allowed_device_keys)
-   * when specified by the seller in License Generator Admin.
+   * - Validates JSON envelope, schema, and rejects any forbidden private key (`d`) material.
+   * - Verifies optional SHA-256 integrityHash checksum.
+   * - Verifies real ECDSA P-256 SHA-256 digital signature:
+   *   - In default mode (`strictIssuerOnly = false`), uses `file.issuerPublicKey` embedded by
+   *     License Generator Admin (or an optionally uploaded public key for legacy files, or the
+   *     fallback embedded public key for classic `.tflowlic.json` files) so any license signed
+   *     in License Generator Admin opens cleanly without hitting rigid Vendor Seal mismatches.
+   *   - In strict mode (`strictIssuerOnly = true`), accepts ONLY licenses signed by the build's
+   *     pinned `EMBEDDED_LICENSE_PUBLIC_KEY_JWK`.
+   * - Enforces per-device binding (`allowed_device_ids` & `allowed_device_keys`) when specified.
    */
   public async importAndActivateLicense(
     ctx: AuthContext,
     rawLicenseJson: string,
+    optionalIssuerPublicKeyJson?: string,
   ): Promise<LicenseStatusSummary> {
     assertPermission(ctx, 'license:manage');
-    const [identity, publicKeyFingerprint] = await Promise.all([
+    const [identity, embeddedFingerprint] = await Promise.all([
       this.getDeviceIdentity(),
       getPublicKeyFingerprint(this.publicKeyJwk),
     ]);
@@ -342,6 +458,15 @@ export class LicenseService {
       file.algorithm !== 'ECDSA-P256-SHA256' ||
       !file.payload ||
       file.payload.product !== 'TaskFlow UMKM' ||
+      typeof file.payload.license_id !== 'string' ||
+      !file.payload.license_id.trim() ||
+      !VALID_TIERS.has(file.payload.tier) ||
+      typeof file.payload.max_businesses !== 'number' ||
+      file.payload.max_businesses < 1 ||
+      typeof file.payload.max_members !== 'number' ||
+      file.payload.max_members < 1 ||
+      typeof file.payload.max_devices !== 'number' ||
+      file.payload.max_devices < 1 ||
       typeof file.signatureBase64 !== 'string' ||
       !file.signatureBase64.trim()
     ) {
@@ -359,24 +484,138 @@ export class LicenseService {
     }
 
     const cleanSignature = file.signatureBase64.replace(/\s+/g, '');
+
+    // Validate embedded issuerPublicKey (public-only, NEVER private key `d`)
+    let fileIssuerPublicKey: LicensePublicKeyJwk | null = null;
+    if (file.issuerPublicKey !== undefined) {
+      try {
+        fileIssuerPublicKey = validateLicensePublicKeyJwk(file.issuerPublicKey);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Public Key di dalam file lisensi tidak valid.';
+        await this.logLicenseAudit(
+          file.payload.license_id,
+          deviceId,
+          'validation_failed',
+          'error',
+          msg,
+          ctx.userId,
+        );
+        throw err;
+      }
+    }
+
+    // Validate optional manually uploaded public key (for legacy files without issuerPublicKey)
+    let manualPublicKey: LicensePublicKeyJwk | null = null;
+    if (optionalIssuerPublicKeyJson && optionalIssuerPublicKeyJson.trim()) {
+      try {
+        const parsedManual = JSON.parse(normalizeLicenseJsonInput(optionalIssuerPublicKeyJson));
+        manualPublicKey = validateLicensePublicKeyJwk(parsedManual);
+      } catch (err) {
+        const msg =
+          err instanceof IntegrityError
+            ? err.message
+            : 'File Public Key Penerbit (.jwk.json) tidak valid.';
+        await this.logLicenseAudit(
+          file.payload.license_id,
+          deviceId,
+          'validation_failed',
+          'error',
+          msg,
+          ctx.userId,
+        );
+        throw new IntegrityError(msg);
+      }
+    }
+
+    // Verify optional SHA-256 envelope integrity checksum first
+    if (typeof file.integrityHash === 'string' && file.integrityHash.trim()) {
+      const expectedHash = await computeLicenseIntegrityHash({
+        algorithm: file.algorithm,
+        issuerPublicKey: fileIssuerPublicKey ?? undefined,
+        payload: file.payload,
+        signatureBase64: cleanSignature,
+      });
+      if (expectedHash.toLowerCase() !== file.integrityHash.trim().toLowerCase()) {
+        const msg =
+          'Checksum integritas (SHA-256) file lisensi tidak cocok. Isi file kemungkinan telah diubah atau rusak saat disalin.';
+        await this.logLicenseAudit(
+          file.payload.license_id,
+          deviceId,
+          'validation_failed',
+          'error',
+          msg,
+          ctx.userId,
+        );
+        throw new IntegrityError(msg, { reason: 'integrity_hash_mismatch' });
+      }
+    }
+
+    // Select verification key according to mode
+    let verificationKey: JsonWebKey;
+    let verificationSource: 'file_issuer_key' | 'manual_public_key' | 'embedded_key';
+
+    if (this.strictIssuerOnly) {
+      if (
+        fileIssuerPublicKey &&
+        (fileIssuerPublicKey.x !== this.publicKeyJwk.x ||
+          fileIssuerPublicKey.y !== this.publicKeyJwk.y)
+      ) {
+        const fileFp = await getPublicKeyFingerprint(fileIssuerPublicKey);
+        const msg =
+          `Mode Kunci Penerbit Ketat aktif (${embeddedFingerprint}), sedangkan lisensi ini diterbitkan oleh kunci (${fileFp}). ` +
+          'Gunakan file lisensi dari kunci penerbit resmi rilis ini.';
+        await this.logLicenseAudit(
+          file.payload.license_id,
+          deviceId,
+          'validation_failed',
+          'error',
+          msg,
+          ctx.userId,
+        );
+        throw new IntegrityError(msg, {
+          reason: 'strict_issuer_mismatch',
+          expectedFingerprint: embeddedFingerprint,
+          actualFingerprint: fileFp,
+        });
+      }
+      verificationKey = this.publicKeyJwk;
+      verificationSource = 'embedded_key';
+    } else if (fileIssuerPublicKey) {
+      verificationKey = fileIssuerPublicKey;
+      verificationSource = 'file_issuer_key';
+    } else if (manualPublicKey) {
+      verificationKey = manualPublicKey;
+      verificationSource = 'manual_public_key';
+    } else {
+      verificationKey = this.publicKeyJwk;
+      verificationSource = 'embedded_key';
+    }
+
+    const verifiedIssuerFp = await getPublicKeyFingerprint(verificationKey);
     const canonicalPayload = canonicalJsonStringify(file.payload);
     const sigCheck = await verifyEcdsaP256SignatureDetailed(
       canonicalPayload,
       cleanSignature,
-      this.publicKeyJwk,
+      verificationKey,
     );
 
     if (!sigCheck.valid) {
-      let friendlyMessage =
-        `Tanda tangan digital lisensi tidak cocok dengan Kunci Verifikasi Penerbit aplikasi (${publicKeyFingerprint}). ` +
-        'Jika Anda baru membuat keypair baru di License Generator Admin, klik "Sinkronkan Public Key ke Website TaskFlow" di Admin lalu rebuild aplikasi.';
-
+      let friendlyMessage: string;
       if (sigCheck.reason === 'no_webcrypto') {
         friendlyMessage =
           'Web Crypto API (crypto.subtle) tidak aktif di alamat HTTP ini. Buka aplikasi melalui http://localhost, HTTPS, atau aplikasi Android.';
       } else if (sigCheck.reason === 'invalid_signature_encoding') {
         friendlyMessage =
           'Kode signatureBase64 rusak atau terpotong saat disalin. Unggah file .tflowlic.json asli atau salin ulang seluruh JSON.';
+      } else if (verificationSource === 'file_issuer_key') {
+        friendlyMessage =
+          'Tanda tangan digital ECDSA P-256 tidak valid — isi file lisensi telah dimodifikasi atau rusak saat disalin.';
+      } else if (this.strictIssuerOnly) {
+        friendlyMessage =
+          `Tanda tangan digital lisensi tidak cocok dengan Kunci Penerbit Ketat aplikasi (${embeddedFingerprint}).`;
+      } else {
+        friendlyMessage =
+          'Tanda tangan digital lisensi tidak valid. Pastikan isi file tidak diubah, atau jika file ini dibuat dari License Generator Admin versi lama (tanpa issuerPublicKey), terbitkan ulang di License Generator Admin terbaru atau lampirkan file taskflow.public.jwk.json pada opsi tambahan di bawah.';
       }
 
       await this.logLicenseAudit(
@@ -384,12 +623,13 @@ export class LicenseService {
         deviceId,
         'validation_failed',
         'error',
-        `Verifikasi ECDSA P-256 GAGAL (${sigCheck.reason ?? 'mismatch'}, VendorKey ${publicKeyFingerprint}).`,
+        `Verifikasi ECDSA P-256 GAGAL (${sigCheck.reason ?? 'mismatch'}, sumber: ${verificationSource}, kunci: ${verifiedIssuerFp}).`,
         ctx.userId,
       );
       throw new IntegrityError(friendlyMessage, {
         reason: sigCheck.reason,
-        publicKeyFingerprint,
+        verificationSource,
+        issuerFingerprint: verifiedIssuerFp,
       });
     }
 
@@ -441,7 +681,7 @@ export class LicenseService {
     let savedRecord!: LicenseRecord;
 
     await this.storage.transaction(
-      ['license_records', 'device_activations', 'license_audit_logs'],
+      ['license_records', 'device_activations', 'license_audit_logs', 'app_settings'],
       async () => {
         const existingAll = await this.licenseRepo.getAll({ includeDeleted: true });
         const existing = existingAll.find((r) => r.license_id === file.payload.license_id);
@@ -487,6 +727,30 @@ export class LicenseService {
           });
         }
 
+        // Persist verified issuer fingerprint for transparent status display
+        const allAppSettings = await this.appSettingRepo.getAll({ includeDeleted: true });
+        const existingFpSetting = allAppSettings.find((s) => s.key === ACTIVE_ISSUER_FP_SETTING_KEY);
+        const fpValueJson = JSON.stringify({
+          fingerprint: verifiedIssuerFp,
+          source: verificationSource,
+          licenseId: savedRecord.license_id,
+        });
+        if (existingFpSetting) {
+          await this.storage.put('app_settings', {
+            ...existingFpSetting,
+            value_json: fpValueJson,
+            deleted_at: null,
+            updated_at: now,
+            version: existingFpSetting.version + 1,
+          });
+        } else {
+          await this.appSettingRepo.create({
+            key: ACTIVE_ISSUER_FP_SETTING_KEY,
+            value_json: fpValueJson,
+            created_by: ctx.userId,
+          });
+        }
+
         // Device activation slot check
         const activations = (await this.activationRepo.getAll()).filter(
           (a) => a.license_record_id === savedRecord.id && a.is_active,
@@ -516,8 +780,8 @@ export class LicenseService {
           isExpired ? 'expired' : 'activated',
           'ok',
           isExpired
-            ? `Lisensi ${savedRecord.license_id} terverifikasi namun telah kedaluwarsa. Data tetap dapat diekspor & dipulihkan.`
-            : `Lisensi ${savedRecord.license_id} (${savedRecord.tier}) berhasil diaktifkan pada perangkat ${deviceId} (${deviceKey}).`,
+            ? `Lisensi ${savedRecord.license_id} terverifikasi (Penerbit ${verifiedIssuerFp}) namun telah kedaluwarsa. Data tetap dapat diekspor & dipulihkan.`
+            : `Lisensi ${savedRecord.license_id} (${savedRecord.tier}) berhasil diaktifkan pada perangkat ${deviceId} (${deviceKey}) — Penerbit ${verifiedIssuerFp}.`,
           ctx.userId,
         );
       },

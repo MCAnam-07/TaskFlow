@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { createAppContainer } from '@/app/container';
 import type { ReportType } from '@/application/services/analytics.service';
 import {
+  computeLicenseIntegrityHash,
   decodeDeviceRequestCode,
+  type LicensePublicKeyJwk,
   type SignedLicenseFile,
   type SignedLicensePayload,
 } from '@/application/services/license.service';
@@ -20,7 +22,8 @@ async function generateEphemeralTestLicenseKeypair() {
     ['sign', 'verify'],
   );
   const publicJwk = await globalThis.crypto.subtle.exportKey('jwk', kp.publicKey);
-  return { privateKey: kp.privateKey, publicJwk };
+  const privateJwk = await globalThis.crypto.subtle.exportKey('jwk', kp.privateKey);
+  return { privateKey: kp.privateKey, publicJwk, privateJwk };
 }
 
 async function signTestLicense(
@@ -236,7 +239,6 @@ describe('Phase 5 & Security: Backup AES-256-GCM, Restore Preview, Offline Licen
     expect(decoded?.device_id).toBe(idA.deviceId);
     expect(decoded?.device_key).toBe(idA.deviceKey);
     expect(decoded?.business_name).toBe('Kedai Budi A');
-    expect(decoded?.vendor_key_fp).toBe(reqInfo.vendorPublicKeyFingerprint);
 
     // Device B (separate device with fresh DB + fresh platform preferences)
     if (typeof localStorage !== 'undefined') localStorage.clear();
@@ -306,6 +308,144 @@ describe('Phase 5 & Security: Backup AES-256-GCM, Restore Preview, Offline Licen
 
     await deviceA.storage.close();
     await deviceB.storage.close();
+  });
+
+  it('activates self-verifying License Generator Admin keys without Vendor Seal mismatch, rejects tampered/private-key files, and enforces optional strict mode', async () => {
+    // App uses default embedded keypair (A), while seller generates a brand-new keypair (B) in License Generator Admin!
+    const appKeypair = await generateEphemeralTestLicenseKeypair();
+    const adminKeypair = await generateEphemeralTestLicenseKeypair();
+
+    const flexibleApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_flex_${generateUuid()}`),
+      licensePublicKeyJwk: appKeypair.publicJwk,
+      strictIssuerOnly: false,
+    });
+    const reg = await flexibleApp.auth.registerOwnerAndBusiness({
+      fullName: 'Dewi Owner',
+      username: 'dewi.owner',
+      email: 'dewi@umkm.id',
+      phone: '08123',
+      password: 'Password123',
+      businessName: 'Bakery Dewi',
+      businessCategory: 'kuliner',
+      timezone: 'Asia/Makassar',
+    });
+    const ctx = flexibleApp.auth.toAuthContext(reg.session);
+    const devId = await flexibleApp.license.getDeviceIdentity();
+
+    const issuerPublicKey: LicensePublicKeyJwk = {
+      kty: 'EC',
+      crv: 'P-256',
+      x: String(adminKeypair.publicJwk.x),
+      y: String(adminKeypair.publicJwk.y),
+      ext: true,
+    };
+    const payload: SignedLicensePayload = {
+      license_id: 'TFL-ADMIN-SELF-01',
+      product: 'TaskFlow UMKM',
+      tier: 'business_plus',
+      licensee_name: 'Bakery Dewi',
+      licensee_email: 'dewi@umkm.id',
+      max_businesses: 999,
+      max_members: 999,
+      max_devices: 10,
+      issued_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString(),
+      transfer_policy: 'Hubungi penjual.',
+      allowed_device_ids: [devId.deviceId],
+      allowed_device_keys: [devId.deviceKey],
+    };
+    const canonical = canonicalJsonStringify(payload);
+    const sigBuf = await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      adminKeypair.privateKey,
+      new TextEncoder().encode(canonical),
+    );
+    const signatureBase64 = bytesToBase64(new Uint8Array(sigBuf));
+    const integrityHash = await computeLicenseIntegrityHash({
+      algorithm: 'ECDSA-P256-SHA256',
+      issuerPublicKey,
+      payload,
+      signatureBase64,
+    });
+
+    const selfVerifyingLicense: SignedLicenseFile = {
+      formatVersion: 1,
+      algorithm: 'ECDSA-P256-SHA256',
+      issuerPublicKey,
+      payload,
+      signatureBase64,
+      integrityHash,
+    };
+
+    // 1. Activates cleanly in default mode EVEN THOUGH adminKeypair !== appKeypair!
+    const activeStatus = await flexibleApp.license.importAndActivateLicense(
+      ctx,
+      JSON.stringify(selfVerifyingLicense),
+    );
+    expect(activeStatus.policy.status).toBe('active');
+    expect(activeStatus.policy.tier).toBe('business_plus');
+    expect(activeStatus.strictIssuerOnly).toBe(false);
+    expect(activeStatus.activeIssuerFingerprint).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+    // 2. Tampering payload MUST fail integrityHash / ECDSA check
+    const tamperedPayload = structuredClone(selfVerifyingLicense);
+    tamperedPayload.payload.max_devices = 99999;
+    await expect(
+      flexibleApp.license.importAndActivateLicense(ctx, JSON.stringify(tamperedPayload)),
+    ).rejects.toThrow(IntegrityError);
+
+    // 3. Tampering integrityHash MUST fail
+    const tamperedHash = { ...selfVerifyingLicense, integrityHash: '0'.repeat(64) };
+    await expect(
+      flexibleApp.license.importAndActivateLicense(ctx, JSON.stringify(tamperedHash)),
+    ).rejects.toThrow(IntegrityError);
+
+    // 4. Embedding private key component `d` inside issuerPublicKey MUST be rejected
+    const unsafeWithPrivateKey = {
+      ...selfVerifyingLicense,
+      issuerPublicKey: { ...adminKeypair.privateJwk },
+    };
+    await expect(
+      flexibleApp.license.importAndActivateLicense(ctx, JSON.stringify(unsafeWithPrivateKey)),
+    ).rejects.toThrow(IntegrityError);
+
+    // 5. Legacy license signed by adminKeypair (without issuerPublicKey) activates when optional public key JSON is provided
+    const legacyAdminJson = await signTestLicense(adminKeypair.privateKey, {
+      ...payload,
+      license_id: 'TFL-LEGACY-ADMIN-02',
+    });
+    const legacyStatus = await flexibleApp.license.importAndActivateLicense(
+      ctx,
+      legacyAdminJson,
+      JSON.stringify(issuerPublicKey),
+    );
+    expect(legacyStatus.record?.license_id).toBe('TFL-LEGACY-ADMIN-02');
+    expect(legacyStatus.policy.status).toBe('active');
+
+    // 6. When strictIssuerOnly = true, license from different adminKeypair MUST be rejected!
+    const strictApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_strict_${generateUuid()}`),
+      licensePublicKeyJwk: appKeypair.publicJwk,
+      strictIssuerOnly: true,
+    });
+    const regStrict = await strictApp.auth.registerOwnerAndBusiness({
+      fullName: 'Strict Owner',
+      username: 'strict.owner',
+      email: 'strict@umkm.id',
+      phone: '08123',
+      password: 'Password123',
+      businessName: 'Strict Store',
+      businessCategory: 'retail',
+      timezone: 'Asia/Makassar',
+    });
+    const ctxStrict = strictApp.auth.toAuthContext(regStrict.session);
+    await expect(
+      strictApp.license.importAndActivateLicense(ctxStrict, JSON.stringify(selfVerifyingLicense)),
+    ).rejects.toThrow(IntegrityError);
+
+    await flexibleApp.storage.close();
+    await strictApp.storage.close();
   });
 
   it('generates all 10 live reports and produces valid PDF, XLSX, CSV, and JSON outputs', async () => {

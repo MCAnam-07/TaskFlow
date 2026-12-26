@@ -18,26 +18,26 @@ Apabila lisensi kedaluwarsa, tidak valid, atau bermasalah:
 - Akses baca data, ekspor laporan (PDF/XLSX/CSV/JSON), pembuatan backup terenkripsi, dan pemulihan data (**Restore**) tetap berfungsi penuh.
 - Sistem hanya membatasi penambahan usaha/anggota/aturan otomatisasi baru sesuai kebijakan lisensi yang berlaku.
 
-## 3. Arsitektur Keamanan Kunci & Identitas Perangkat Unik
+## 3. Arsitektur Verifikasi Offline (Tanpa Kendala Vendor Seal)
 
-Penting membedakan dua identitas kriptografi pada lisensi offline:
+TaskFlow UMKM menggunakan **Verifikasi Kriptografi Offline 3-Lapis**:
 
-1. **Identitas Unik Perangkat (BERBEDA di setiap perangkat/browser):**
-   - **`ID Perangkat` (`TFDEV-XXXX-XXXX-XXXX`)**: Dibuat secara acak kriptografis saat aplikasi pertama kali dijalankan pada sebuah perangkat/browser dan disimpan permanen di database lokal (`app_settings`) + storage platform.
+1. **Sertifikat Kunci Penerbit Mandiri (`issuerPublicKey`, Public-Only) + Tanda Tangan ECDSA P-256 + Checksum SHA-256 (`integrityHash`)**:
+   - Setiap file `.tflowlic.json` yang diterbitkan dari **License Generator Admin** (GUI maupun CLI) otomatis menyertakan kunci publik penerbit (`kty`, `crv`, `x`, `y` — **tidak pernah** menyertakan private key `d`), tanda tangan digital ECDSA P-256 atas payload kanonikal, serta checksum integritas SHA-256.
+   - Dalam mode bawaan (**Mode Verifikasi Mandiri**, `STRICT_ISSUER_KEY_ONLY = false`), penjual dapat langsung membuat pasangan kunci baru di **License Generator Admin** dan menerbitkan lisensi yang **langsung dapat dibuka & diaktifkan di website TaskFlow** tanpa terblokir ketidakcocokan Vendor Seal dan tanpa perlu rebuild source code.
+   - Setiap perubahan sekecil apa pun pada isi file (paket, masa berlaku, kuota, maupun ID perangkat) akan langsung ditolak oleh validasi `integrityHash` dan verifikasi matematis ECDSA P-256.
+   - File `.tflowlic.json` format klasik (tanpa `issuerPublicKey`) tetap didukung melalui kunci bawaan di `src/infrastructure/crypto/license-public-key.ts` atau melalui opsi unggah `taskflow.public.jwk.json`.
+
+2. **Identitas Unik Perangkat (BERBEDA di setiap perangkat/browser — Anti-Share)**:
+   - **`ID Perangkat` (`TFDEV-XXXX-XXXX-XXXX`)**: Dibuat secara acak kriptografis saat aplikasi pertama kali dijalankan pada perangkat/browser dan disimpan permanen di database lokal (`app_settings`) + storage platform.
    - **`Device Key` (`TFKEY-XXXX-XXXX-XXXX`)**: Sidik jari SHA-256 dari 256-bit entropi unik per perangkat sebagai verifikasi ganda.
-   - **`Kode Permintaan Aktivasi` (`TFREQ:...`)**: Paket ringkas berisi `device_id`, `device_key`, nama perangkat, nama usaha, dan fingerprint Vendor Seal. Pembeli menyalin kode ini dari **Pengaturan > Lisensi Offline** lalu mengirimkannya ke penjual (mis. lewat WhatsApp).
+   - **`Kode Permintaan Aktivasi` (`TFREQ:...`)**: Paket ringkas berisi `device_id`, `device_key`, nama perangkat, dan nama usaha. Pembeli menyalin kode ini dari **Pengaturan > Lisensi Offline** lalu mengirimkannya ke penjual (mis. lewat WhatsApp).
 
-2. **Kunci Verifikasi Penerbit / Vendor Seal (SAMA di semua perangkat untuk rilis vendor yang sama):**
-   - **Private Key:** Hanya disimpan secara offline pada mesin penerbit lisensi vendor. **DILARANG keras menanam atau meng-commit private key ke dalam repository atau bundle aplikasi (`src/`).**
-   - **Public Key (Vendor Seal):** Hanya kunci publik JWK (`kty`, `crv`, `x`, `y`) yang ditanam di `src/infrastructure/crypto/license-public-key.ts` untuk memverifikasi keaslian file `.tflowlic.json`. Nilai ini **memang harus sama** di seluruh perangkat yang menginstal aplikasi rilis Anda agar file lisensi yang Anda tanda tangani dapat diverifikasi secara offline.
+3. **Mode Kunci Penerbit Ketat (Opsional untuk Build Komersial Massal)**:
+   - Jika penjual ingin mengunci sebuah build rilis agar **hanya** menerima lisensi dari 1 Private Key tertentu, centang **Aktifkan Mode Kunci Penerbit Ketat** pada Tab 2 **License Generator Admin**, klik **Simpan Konfigurasi ke Website TaskFlow (1-Klik)**, lalu jalankan `npm run build`.
+   - **Private Key:** Hanya disimpan secara offline pada mesin penerbit lisensi penjual. **DILARANG keras menanam atau meng-commit private key ke dalam repository atau bundle aplikasi (`src/`).**
 
 ## 4. Alat Penerbit Lisensi Terpisah (`tools/license-issuer/`)
-
-### Membuat Pasangan Kunci ECDSA P-256 (Sekali pada Mesin Vendor)
-```bash
-npm run license:keygen
-```
-Atau gunakan tombol **Buat Pasangan Kunci ECDSA P-256 Baru** di License Generator Admin lalu klik **Sinkronkan Public Key ke Website TaskFlow (1-Klik)**. Simpan `taskflow.private.jwk.json` secara aman di media offline Anda (file ini otomatis diabaikan oleh `.gitignore`).
 
 ### Opsi A: Menggunakan License Generator Admin GUI (Direkomendasikan)
 Jalankan server lokal (hanya `127.0.0.1`, 100% offline):
@@ -45,13 +45,15 @@ Jalankan server lokal (hanya `127.0.0.1`, 100% offline):
 npm run license:admin
 ```
 Lalu buka `http://127.0.0.1:4310` di browser komputer Anda:
-1. **Sinkronisasi Public Key Otomatis:** Banner di bagian atas otomatis memeriksa apakah kunci vendor yang Anda muat **COCOK / SINKRON** dengan `src/infrastructure/crypto/license-public-key.ts`. Jika Anda mengganti pasangan kunci vendor, klik **Sinkronkan Public Key ke Website TaskFlow** (server lokal menolak komponen private key `d`), lalu rebuild aplikasi (`npm run build`).
-2. **Muat Kunci Privat:** Muat file `taskflow.private.jwk.json` di tab **Terbitkan Lisensi Pembeli** atau **Kunci Vendor (Keypair)**.
-3. **Impor Kode Permintaan Pembeli (`TFREQ:...`):** Tempel pesan WhatsApp atau kode `TFREQ:...` dari pembeli lalu klik **Isi Otomatis dari Kode TFREQ**. Nama usaha, `ID Perangkat (TFDEV-...)`, dan `Device Key (TFKEY-...)` akan terisi otomatis dan mode penguncian berubah ke **Terkunci ke Perangkat Pembeli (Anti-Share)**.
-4. **Terbitkan & Kirim:** Pilih paket (*Personal* / *Business* / *Business Plus*) dan masa berlaku, klik **Generate & Tanda Tangani Lisensi**, lalu unduh `.tflowlic.json` atau salin pesan WhatsApp siap kirim.
-5. **Verifikasi & Rekap:** Uji keaslian dan status penguncian perangkat di tab **Verifikasi File Lisensi**, serta ekspor rekap CSV di tab **Riwayat Penerbitan**.
+1. **Siapkan Kunci Penerbit:** Muat file `taskflow.private.jwk.json` Anda **atau** klik tombol **Buat Kunci Baru & Mulai** (simpan backup private key dari Tab 2 di folder aman offline Anda).
+2. **Impor Kode Permintaan Pembeli (`TFREQ:...`):** Tempel pesan WhatsApp atau kode `TFREQ:...` dari pembeli lalu klik **Isi Otomatis dari Kode TFREQ**. Nama usaha, `ID Perangkat (TFDEV-...)`, dan `Device Key (TFKEY-...)` terisi otomatis dalam mode **Terkunci ke Perangkat Pembeli (Anti-Share)**.
+3. **Terbitkan & Kirim:** Pilih paket (*Personal* / *Business* / *Business Plus*) dan masa berlaku, klik **Generate & Tanda Tangani Lisensi**, lalu unduh `.tflowlic.json` atau salin JSON / pesan WhatsApp siap kirim. File langsung dapat dibuka di Website TaskFlow!
+4. **Verifikasi & Rekap:** Uji keaslian checksum SHA-256, tanda tangan ECDSA P-256, dan status penguncian perangkat di tab **Verifikasi File Lisensi**, serta ekspor rekap CSV di tab **Riwayat Penerbitan**.
 
-### Opsi B: Menggunakan CLI — Menerbitkan File Lisensi Pelanggan
+### Opsi B: Menggunakan CLI — Membuat Kunci & Menerbitkan File Lisensi
+```bash
+npm run license:keygen
+```
 **Lisensi Terkunci ke Perangkat Pembeli (Device-Bound / Anti-Share):**
 ```bash
 node tools/license-issuer/issue-license.mjs \
@@ -77,7 +79,7 @@ node tools/license-issuer/issue-license.mjs \
 
 ## 5. Aktivasi & Transfer Perangkat
 1. Pemilik usaha (`Owner`) membuka **Pengaturan > Lisensi Offline**, melihat **ID Perangkat (`TFDEV-...`)** & **Device Key (`TFKEY-...`)** unik miliknya, lalu menekan **Salin Kode Permintaan (TFREQ)** atau **Salin Pesan WA ke Penjual**.
-2. Penjual menempel kode `TFREQ:...` di **License Generator Admin** dan mengirimkan file `.tflowlic.json` yang sudah ditandatangani.
+2. Penjual menempel kode `TFREQ:...` di **License Generator Admin** dan mengirimkan file `.tflowlic.json` (atau teks JSON) yang sudah ditandatangani.
 3. Pembeli mengunggah file atau menempel JSON di **Pengaturan > Lisensi Offline** lalu menekan **Verifikasi & Aktifkan Lisensi**.
-4. Aplikasi memverifikasi tanda tangan digital ECDSA P-256, mencocokkan `allowed_device_ids` & `allowed_device_keys` (jika lisensi bertipe *Device-Bound*), mendaftarkan slot perangkat, dan mencatat seluruh percobaan ke `license_audit_logs`.
+4. Aplikasi memverifikasi integritas SHA-256, tanda tangan digital ECDSA P-256, mencocokkan `allowed_device_ids` & `allowed_device_keys` (jika bertipe *Device-Bound*), mendaftarkan slot perangkat, dan mencatat seluruh percobaan ke `license_audit_logs`.
 5. **Kebijakan Transfer Perangkat:** Untuk lisensi universal, nonaktifkan perangkat lama lewat tombol **Transfer** sebelum mengaktifkan di perangkat baru. Untuk lisensi *Device-Bound*, pembeli cukup mengirim kode `TFREQ:...` perangkat barunya kepada penjual untuk menerbitkan ulang file lisensi bagi perangkat pengganti.

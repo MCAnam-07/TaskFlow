@@ -54,6 +54,7 @@ export async function createAppContainer(options?: {
   storage?: StorageAdapter;
   platform?: PlatformAdapter;
   licensePublicKeyJwk?: JsonWebKey;
+  strictIssuerOnly?: boolean;
 }): Promise<AppContainer> {
   const storage = options?.storage ?? createStorageAdapter();
   await storage.init();
@@ -80,7 +81,12 @@ export async function createAppContainer(options?: {
   const analytics = new AnalyticsService(storage, calendar);
   const exporter = new ExportService(platform);
   const backup = new BackupService(storage, platform);
-  const license = new LicenseService(storage, platform, options?.licensePublicKeyJwk);
+  const license = new LicenseService(
+    storage,
+    platform,
+    options?.licensePublicKeyJwk,
+    options?.strictIssuerOnly,
+  );
 
   return {
     storage,

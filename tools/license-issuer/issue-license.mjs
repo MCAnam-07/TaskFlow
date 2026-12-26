@@ -15,7 +15,7 @@
  *     --out license-toko-maju.tflowlic.json
  */
 import fs from 'node:fs';
-import { randomUUID, webcrypto } from 'node:crypto';
+import { createHash, randomUUID, webcrypto } from 'node:crypto';
 
 function canonicalJsonStringify(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -75,6 +75,15 @@ const privateKey = await webcrypto.subtle.importKey(
   ['sign'],
 );
 
+// Public-only issuer JWK (NEVER includes private key component `d`)
+const issuerPublicKey = {
+  kty: 'EC',
+  crv: 'P-256',
+  x: privJwk.x,
+  y: privJwk.y,
+  ext: true,
+};
+
 const issuedAt = new Date().toISOString();
 const days = Number(daysArg);
 const expiresAt =
@@ -102,12 +111,26 @@ const sigBuf = await webcrypto.subtle.sign(
   privateKey,
   new TextEncoder().encode(canonical),
 );
+const signatureBase64 = Buffer.from(sigBuf).toString('base64');
+
+const integrityHash = createHash('sha256')
+  .update(
+    canonicalJsonStringify({
+      algorithm: 'ECDSA-P256-SHA256',
+      issuerPublicKey,
+      payload,
+      signatureBase64,
+    }),
+  )
+  .digest('hex');
 
 const licenseFile = {
   formatVersion: 1,
   algorithm: 'ECDSA-P256-SHA256',
+  issuerPublicKey,
   payload,
-  signatureBase64: Buffer.from(sigBuf).toString('base64'),
+  signatureBase64,
+  integrityHash,
 };
 
 fs.writeFileSync(outFile, JSON.stringify(licenseFile, null, 2));

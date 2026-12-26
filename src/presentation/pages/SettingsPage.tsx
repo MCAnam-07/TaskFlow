@@ -110,6 +110,8 @@ export const SettingsPage: React.FC = () => {
   const [licenseStatus, setLicenseStatus] = React.useState<LicenseStatusSummary | null>(null);
   const [licenseJsonInput, setLicenseJsonInput] = React.useState('');
   const [licenseFileName, setLicenseFileName] = React.useState<string | null>(null);
+  const [manualPubKeyJson, setManualPubKeyJson] = React.useState('');
+  const [manualPubKeyName, setManualPubKeyName] = React.useState<string | null>(null);
   const [licenseSubmitting, setLicenseSubmitting] = React.useState(false);
   const [licenseFeedback, setLicenseFeedback] = React.useState<{
     type: 'success' | 'error';
@@ -333,10 +335,16 @@ export const SettingsPage: React.FC = () => {
     setLicenseSubmitting(true);
     setLicenseFeedback(null);
     try {
-      const updated = await container.license.importAndActivateLicense(ctx, licenseJsonInput);
+      const updated = await container.license.importAndActivateLicense(
+        ctx,
+        licenseJsonInput,
+        manualPubKeyJson || undefined,
+      );
       setLicenseStatus(updated);
       setLicenseJsonInput('');
       setLicenseFileName(null);
+      setManualPubKeyJson('');
+      setManualPubKeyName(null);
       bumpRevision();
       const msg =
         updated.policy.status === 'expired'
@@ -917,12 +925,33 @@ export const SettingsPage: React.FC = () => {
                         {licenseStatus.policy.capabilities.maxActiveAutomationRules} Aturan Otomasi •{' '}
                         {licenseStatus.policy.capabilities.maxDevices} Perangkat
                       </p>
-                      <div className="pt-1.5 mt-1.5 border-t border-white/15 text-[10px] text-slate-300/90">
-                        Kunci Verifikasi Penerbit (Vendor Seal):{' '}
-                        <span className="font-mono font-semibold text-[#DFF5EF]" data-testid="app-pubkey-fingerprint">
-                          {licenseStatus.publicKeyFingerprint}
-                        </span>{' '}
-                        — sama di seluruh instalasi resmi penerbit ini (cocokkan dengan Fingerprint di License Generator Admin).
+                      <div
+                        className="pt-1.5 mt-1.5 border-t border-white/15 text-[10px] text-slate-300/90"
+                        data-testid="license-verification-mode"
+                      >
+                        {licenseStatus.strictIssuerOnly ? (
+                          <>
+                            Mode Kunci Penerbit Ketat:{' '}
+                            <span className="font-mono font-semibold text-[#DFF5EF]">
+                              {licenseStatus.publicKeyFingerprint}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            Verifikasi Offline:{' '}
+                            <span className="font-semibold text-[#DFF5EF]">
+                              ECDSA P-256 + Integritas SHA-256 (Kompatibel Langsung dengan License Generator Admin)
+                            </span>
+                            {licenseStatus.activeIssuerFingerprint && (
+                              <>
+                                {' '}• ID Penerbit Aktif:{' '}
+                                <span className="font-mono font-semibold text-[#DFF5EF]">
+                                  {licenseStatus.activeIssuerFingerprint}
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -1122,6 +1151,11 @@ export const SettingsPage: React.FC = () => {
                           ? formatDate(licenseDraftPreview.payload.expires_at, tz)
                           : 'Selamanya'}
                       </p>
+                      <p className="text-[#0f5c4b] dark:text-[#6ee7cb] font-medium">
+                        {licenseDraftPreview.issuerPublicKey
+                          ? '✓ Sertifikat Kunci Penerbit terlampir otomatis (siap verifikasi langsung tanpa Vendor Seal)'
+                          : 'Format klasik (diverifikasi dengan kunci bawaan atau Public Key opsional)'}
+                      </p>
                       {Array.isArray(licenseDraftPreview.payload.allowed_device_ids) &&
                         licenseDraftPreview.payload.allowed_device_ids.length > 0 && (
                           <p
@@ -1148,6 +1182,51 @@ export const SettingsPage: React.FC = () => {
                       Teks JSON belum terbaca lengkap. Pastikan seluruh blok JSON dari tanda &quot;&#123;&quot; hingga &quot;&#125;&quot; sudah tersalin.
                     </p>
                   )
+                )}
+
+                {!licenseStatus?.strictIssuerOnly && (
+                  <details className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-[11px]">
+                    <summary className="cursor-pointer font-semibold text-muted-foreground hover:text-foreground">
+                      Opsi Tambahan: Lampirkan Public Key Penerbit (khusus file lisensi format lama)
+                    </summary>
+                    <div className="mt-2 space-y-2">
+                      <p className="text-muted-foreground">
+                        Tidak perlu diisi untuk file baru dari <strong>License Generator Admin</strong>. Gunakan hanya jika Anda mengimpor file <code>.tflowlic.json</code> lama yang belum memiliki <code>issuerPublicKey</code>.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          type="file"
+                          accept=".json,.jwk"
+                          disabled={!canManageLicense}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              setManualPubKeyJson(String(reader.result ?? ''));
+                              setManualPubKeyName(f.name);
+                            };
+                            reader.readAsText(f);
+                          }}
+                        />
+                        {manualPubKeyName && (
+                          <div className="flex items-center gap-2 text-[#0f5c4b] dark:text-[#6ee7cb]">
+                            <span>Terlampir: <strong>{manualPubKeyName}</strong></span>
+                            <button
+                              type="button"
+                              className="underline text-muted-foreground cursor-pointer"
+                              onClick={() => {
+                                setManualPubKeyJson('');
+                                setManualPubKeyName(null);
+                              }}
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </details>
                 )}
 
                 <Button

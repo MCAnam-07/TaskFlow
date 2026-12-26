@@ -478,9 +478,12 @@
             <p class="desc">Muat kunci privat vendor sekali, tempel Kode Permintaan (<code>TFREQ:...</code>) dari perangkat pembeli, lalu terbitkan file <code>.tflowlic.json</code>.</p>
 
             <div id="need-key-banner" class="alert alert-amber">
-              Muat file <code>taskflow.private.jwk.json</code> Anda terlebih dahulu di bawah ini, atau buat keypair baru di tab <strong>Kunci Vendor</strong>.
-              <div style="margin-top: 8px">
-                <input type="file" id="quick-private-key-input" accept=".json,.jwk" />
+              <strong>Langkah 1: Siapkan Kunci Penerbit.</strong> Muat file <code>taskflow.private.jwk.json</code> Anda, <strong>atau</strong> klik tombol buat kunci baru langsung di bawah ini (langsung kompatibel dengan Website TaskFlow tanpa kendala Vendor Seal!).
+              <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+                <input type="file" id="quick-private-key-input" accept=".json,.jwk" style="flex: 1; min-width: 200px" />
+                <button type="button" class="btn btn-primary" id="btn-quick-new-keypair">
+                  Buat Kunci Baru &amp; Mulai
+                </button>
               </div>
             </div>
 
@@ -623,7 +626,7 @@
 
           <div class="card">
             <h2>Hasil File Lisensi (.tflowlic.json)</h2>
-            <p class="desc">File siap dikirim ke pembeli melalui WhatsApp atau Email.</p>
+            <p class="desc">File siap dikirim ke pembeli melalui WhatsApp atau Email — sudah menyertakan Public Key Penerbit &amp; Checksum SHA-256 sehingga langsung bisa dibuka di Website TaskFlow.</p>
 
             <div id="issued-empty" class="alert alert-info" style="margin-top: 8px">
               Belum ada lisensi yang diterbitkan pada form ini. Isi data pembeli di sebelah kiri lalu klik <strong>Generate &amp; Tanda Tangani Lisensi</strong>.
@@ -631,7 +634,7 @@
 
             <div id="issued-result" class="hidden">
               <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px">
-                <span class="badge badge-teal" id="res-verify-badge">Tanda Tangan ECDSA Terverifikasi</span>
+                <span class="badge badge-teal" id="res-verify-badge">ECDSA P-256 + SHA-256 Terverifikasi</span>
                 <span class="badge badge-amber" id="res-binding-badge">Universal</span>
                 <span class="badge badge-navy" id="res-filename-badge"></span>
               </div>
@@ -658,9 +661,9 @@
       <section id="panel-keys" class="panel">
         <div class="grid-2">
           <div class="card">
-            <h2>Muat atau Buat Pasangan Kunci Vendor</h2>
+            <h2>Muat atau Buat Pasangan Kunci Penerbit</h2>
             <p class="desc">
-              Gunakan <strong>1 pasangan kunci ECDSA P-256 (Vendor Seal)</strong> untuk rilis aplikasi Anda. Public Key Vendor memang <strong>harus sama</strong> di semua perangkat yang menjalankan aplikasi Anda agar verifikasi offline bekerja; yang berbeda unik di setiap perangkat adalah <strong>ID Perangkat (<code>TFDEV-...</code>)</strong> dan <strong>Device Key (<code>TFKEY-...</code>)</strong>.
+              Setiap file lisensi kini menyertakan <strong>Public Key Penerbit (<code>issuerPublicKey</code>, tanpa kunci privat)</strong>, tanda tangan digital ECDSA P-256, dan checksum SHA-256. Anda bisa langsung membuat kunci baru dan menerbitkan lisensi tanpa perlu rebuild website.
             </p>
 
             <div class="field">
@@ -669,7 +672,7 @@
             </div>
 
             <div class="alert alert-amber">
-              <strong>Belum punya kunci produksi?</strong> Klik tombol di bawah untuk membuat pasangan kunci baru, simpan <code>taskflow.private.jwk.json</code> di brankas offline Anda, lalu klik <strong>Sinkronkan Public Key ke Website TaskFlow</strong> (atau salin snippet) sebelum build rilis.
+              <strong>Tip Simpan Kunci:</strong> Unduh dan simpan file <code>taskflow.private.jwk.json</code> Anda di folder aman offline agar Anda bisa memakai identitas penerbit yang konsisten untuk semua pembeli.
             </div>
 
             <div class="btn-row">
@@ -686,17 +689,21 @@
           </div>
 
           <div class="card">
-            <h2>Sinkronisasi Public Key ke Website TaskFlow</h2>
+            <h2>Mode Verifikasi Website TaskFlow (Opsional)</h2>
             <p class="desc">
-              File target: <code>src/infrastructure/crypto/license-public-key.ts</code> (HANYA public key, komponen private <code>d</code> selalu diblokir).
+              Secara default website TaskFlow memakai <strong>Mode Verifikasi Mandiri</strong> (langsung menerima lisensi sah dari License Generator Admin tanpa kendala Vendor Seal). Jika Anda ingin mengunci build khusus ke 1 kunci saja, aktifkan opsi di bawah lalu sinkronkan.
             </p>
             <div id="tab-keys-sync-status" class="alert alert-info" style="margin-bottom: 10px">
-              Menunggu informasi Public Key website TaskFlow...
+              Menunggu informasi konfigurasi website TaskFlow...
             </div>
+            <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-weight: 600; cursor: pointer">
+              <input type="checkbox" id="strict-mode-toggle" />
+              Aktifkan Mode Kunci Penerbit Ketat (hanya terima lisensi dari 1 Public Key ini saat build rilis)
+            </label>
             <div class="code-box" id="public-key-snippet">// Muat atau buat pasangan kunci terlebih dahulu untuk melihat public key.</div>
             <div class="btn-row">
               <button type="button" class="btn btn-accent" id="btn-sync-app-pubkey" disabled>
-                Sinkronkan Public Key ke Website TaskFlow (1-Klik)
+                Simpan Konfigurasi ke Website TaskFlow (1-Klik)
               </button>
               <button type="button" class="btn btn-outline" id="btn-copy-pubkey-snippet" disabled>
                 Salin Snippet TypeScript
@@ -710,12 +717,12 @@
       <section id="panel-verify" class="panel">
         <div class="card">
           <h2>Uji &amp; Verifikasi File Lisensi (.tflowlic.json)</h2>
-          <p class="desc">Pastikan file lisensi asli, tidak diubah, cocok dengan Public Key vendor Anda, dan periksa penguncian perangkatnya.</p>
+          <p class="desc">Pastikan file lisensi asli, checksum SHA-256 cocok, tanda tangan ECDSA P-256 sah, dan periksa penguncian perangkatnya.</p>
 
           <div class="grid-2">
             <div>
               <div class="field">
-                <label for="verify-pubkey-file">Public Key (opsional — otomatis pakai kunci aktif atau Public Key Website TaskFlow)</label>
+                <label for="verify-pubkey-file">Public Key (opsional — otomatis memakai kunci tertanam di file <code>.tflowlic.json</code>)</label>
                 <input type="file" id="verify-pubkey-file" accept=".json,.jwk" />
               </div>
               <div class="field">
@@ -796,6 +803,7 @@
         let activePublicJwk = null;
         let activePublicFp = null;
         let appEmbeddedPublicKey = null;
+        let appStrictIssuerOnly = false;
         let appSyncApiAvailable = false;
         let overrideVerifyPubJwk = null;
         let lastDecodedTfreq = null;
@@ -927,6 +935,31 @@
           setTimeout(() => URL.revokeObjectURL(url), 2000);
         }
 
+        async function sha256Hex(content) {
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+          return Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+        }
+
+        async function computeLicenseIntegrityHash({ algorithm, issuerPublicKey, payload, signatureBase64 }) {
+          const envelope = {
+            algorithm,
+            payload,
+            signatureBase64: String(signatureBase64 || '').replace(/\s+/g, ''),
+          };
+          if (issuerPublicKey) {
+            envelope.issuerPublicKey = {
+              crv: issuerPublicKey.crv,
+              ext: true,
+              kty: issuerPublicKey.kty,
+              x: issuerPublicKey.x,
+              y: issuerPublicKey.y,
+            };
+          }
+          return sha256Hex(canonicalJsonStringify(envelope));
+        }
+
         async function computePublicKeyFingerprint(pubJwk) {
           const canonical = canonicalJsonStringify({
             crv: pubJwk.crv,
@@ -934,11 +967,7 @@
             x: pubJwk.x,
             y: pubJwk.y,
           });
-          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
-          const hex = Array.from(new Uint8Array(digest))
-            .map((b) => b.toString(16).padStart(2, '0'))
-            .join('')
-            .toUpperCase();
+          const hex = (await sha256Hex(canonical)).toUpperCase();
           return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
         }
 
@@ -956,49 +985,70 @@
           const topBtn = $('btn-sync-app-pubkey-top');
           const tabBox = $('tab-keys-sync-status');
           const tabBtn = $('btn-sync-app-pubkey');
+          const strictToggle = $('strict-mode-toggle');
 
           if (!appSyncApiAvailable || !appEmbeddedPublicKey) {
-            banner.classList.add('hidden');
-            tabBox.className = 'alert alert-amber';
+            banner.classList.remove('hidden');
+            banner.className = 'alert alert-info';
+            textEl.innerHTML =
+              '<span class="badge badge-teal" style="margin-right:6px">MODE VERIFIKASI MANDIRI</span>' +
+              'File lisensi yang dibuat di sini otomatis menyertakan <strong>Public Key Penerbit (<code>issuerPublicKey</code>)</strong> + <strong>Checksum SHA-256</strong> sehingga langsung dapat dibuka di Website TaskFlow tanpa kendala Vendor Seal.';
+            topBtn.classList.add('hidden');
+            tabBox.className = 'alert alert-info';
             tabBox.innerHTML =
-              'Sinkronisasi otomatis 1-klik hanya aktif saat dibuka lewat <code>npm run license:admin</code> (<code>http://127.0.0.1:4310</code>). Jika dibuka langsung via file HTML, salin snippet di bawah secara manual.';
+              'File lisensi dari halaman ini langsung kompatibel dengan Website TaskFlow (Mode Verifikasi Mandiri). Untuk mengubah konfigurasi <code>license-public-key.ts</code> otomatis 1-klik, jalankan lewat <code>npm run license:admin</code>.';
             tabBtn.disabled = true;
             return;
           }
 
           banner.classList.remove('hidden');
           const appFp = appEmbeddedPublicKey.fingerprint;
+          const wantStrict = Boolean(strictToggle && strictToggle.checked);
 
-          if (!activePublicFp) {
+          if (!appStrictIssuerOnly) {
             banner.className = 'alert alert-info';
             textEl.innerHTML =
-              `<strong>Public Key Website TaskFlow saat ini:</strong> <code>${escapeHtml(appFp)}</code> • ` +
-              `Muat <code>taskflow.private.jwk.json</code> yang cocok agar lisensi langsung diterima aplikasi.`;
+              '<span class="badge badge-teal" style="margin-right:6px">SIAP PAKAI • MODE VERIFIKASI MANDIRI</span>' +
+              'Website TaskFlow aktif dalam <strong>Mode Verifikasi Mandiri</strong> (tanpa kendala Vendor Seal). Lisensi dari kunci apa pun di License Generator Admin <strong>langsung bisa dibuka</strong> &amp; diverifikasi ECDSA P-256 + SHA-256.';
             topBtn.classList.add('hidden');
             tabBox.className = 'alert alert-info';
-            tabBox.innerHTML = `Public Key tertanam di website TaskFlow saat ini: <code>${escapeHtml(appFp)}</code>. Muat atau buat pasangan kunci di kiri untuk menyinkronkan.`;
+            tabBox.innerHTML =
+              `<strong>✓ Mode Verifikasi Mandiri Aktif:</strong> Website TaskFlow menerima semua lisensi sah ECDSA P-256 dari License Generator Admin (kunci bawaan fallback: <code>${escapeHtml(appFp)}</code>).`;
+            tabBtn.disabled = !activePublicJwk;
+            return;
+          }
+
+          // Strict Issuer Mode is explicitly enabled in src/infrastructure/crypto/license-public-key.ts
+          if (!activePublicFp) {
+            banner.className = 'alert alert-amber';
+            textEl.innerHTML =
+              `<span class="badge badge-amber" style="margin-right:6px">MODE KUNCI KETAT</span>` +
+              `Website TaskFlow sedang dikunci ke Public Key: <code>${escapeHtml(appFp)}</code>. Muat Private Key yang cocok atau nonaktifkan Mode Kunci Ketat di Tab 2.`;
+            topBtn.classList.add('hidden');
+            tabBox.className = 'alert alert-amber';
+            tabBox.innerHTML = `Mode Kunci Ketat aktif untuk <code>${escapeHtml(appFp)}</code>. Muat kunci untuk memperbarui atau menonaktifkan mode ketat.`;
             tabBtn.disabled = true;
             return;
           }
 
-          if (activePublicFp === appFp) {
+          if (activePublicFp === appFp && wantStrict) {
             banner.className = 'alert alert-info';
             textEl.innerHTML =
-              `<span class="badge badge-teal" style="margin-right:6px">COCOK / SINKRON</span>` +
-              `Kunci Vendor Admin (<code>${escapeHtml(activePublicFp)}</code>) <strong>sinkron 100%</strong> dengan Public Key tertanam di website TaskFlow (<code>${escapeHtml(appFp)}</code>). Lisensi yang diterbitkan langsung aktif.`;
+              `<span class="badge badge-teal" style="margin-right:6px">MODE KETAT • SINKRON</span>` +
+              `Kunci Penerbit Admin (<code>${escapeHtml(activePublicFp)}</code>) cocok dengan Kunci Ketat website TaskFlow.`;
             topBtn.classList.add('hidden');
             tabBox.className = 'alert alert-info';
-            tabBox.innerHTML = `<strong>✓ SINKRON:</strong> Website TaskFlow sudah memakai Public Key <code>${escapeHtml(appFp)}</code>.`;
-            tabBtn.disabled = true;
+            tabBox.innerHTML = `<strong>✓ SINKRON (Mode Ketat):</strong> Website TaskFlow dikunci ke <code>${escapeHtml(appFp)}</code>.`;
+            tabBtn.disabled = false;
           } else {
             banner.className = 'alert alert-amber';
             textEl.innerHTML =
-              `<span class="badge badge-danger" style="margin-right:6px">TIDAK SINKRON</span>` +
-              `Kunci Admin (<code>${escapeHtml(activePublicFp)}</code>) berbeda dari Public Key website TaskFlow (<code>${escapeHtml(appFp)}</code>). Sinkronkan lalu rebuild website agar lisensi baru diterima.`;
+              `<span class="badge badge-danger" style="margin-right:6px">MODE KETAT • PERLU SINKRON</span>` +
+              `Website TaskFlow sedang dikunci ke <code>${escapeHtml(appFp)}</code>, sedangkan kunci Admin aktif adalah <code>${escapeHtml(activePublicFp)}</code>. Klik tombol di kanan untuk sinkronisasi.`;
             topBtn.classList.remove('hidden');
             tabBox.className = 'alert alert-amber';
             tabBox.innerHTML =
-              `<strong>⚠ TIDAK SINKRON:</strong> Website TaskFlow memakai <code>${escapeHtml(appFp)}</code>, sedangkan kunci aktif Admin adalah <code>${escapeHtml(activePublicFp)}</code>. Klik tombol di bawah untuk menyinkronkan Public Key ke source code.`;
+              `<strong>⚠ Mode Kunci Ketat berbeda:</strong> Website memakai <code>${escapeHtml(appFp)}</code>, kunci Admin adalah <code>${escapeHtml(activePublicFp)}</code>. Klik simpan konfigurasi di bawah lalu rebuild.`;
             tabBtn.disabled = false;
           }
         }
@@ -1016,6 +1066,9 @@
             if (data && data.ok && data.publicKey) {
               appSyncApiAvailable = true;
               appEmbeddedPublicKey = data.publicKey;
+              appStrictIssuerOnly = Boolean(data.strictIssuerOnly);
+              const strictToggle = $('strict-mode-toggle');
+              if (strictToggle) strictToggle.checked = appStrictIssuerOnly;
             }
           } catch {
             appSyncApiAvailable = false;
@@ -1025,12 +1078,15 @@
 
         async function syncPublicKeyToApp() {
           if (!activePublicJwk || !appSyncApiAvailable) return;
+          const strictToggle = $('strict-mode-toggle');
+          const strictIssuerOnly = Boolean(strictToggle && strictToggle.checked);
           // Strictly send ONLY public key coordinates (NEVER include private key `d`)
           const publicOnlyPayload = {
             kty: 'EC',
             crv: 'P-256',
             x: activePublicJwk.x,
             y: activePublicJwk.y,
+            strictIssuerOnly,
           };
           try {
             const resp = await fetch('/api/sync-public-key', {
@@ -1040,11 +1096,11 @@
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) {
-              throw new Error((data && data.error) || 'Gagal menyinkronkan Public Key.');
+              throw new Error((data && data.error) || 'Gagal menyinkronkan konfigurasi Public Key.');
             }
             await fetchAppPublicKey();
             showToast(
-              `Public Key ${data.fingerprint} berhasil disinkronkan ke src/infrastructure/crypto/license-public-key.ts! Jalankan npm run build untuk rilis.`,
+              `Konfigurasi Public Key ${data.fingerprint} (${data.strictIssuerOnly ? 'Mode Ketat' : 'Mode Verifikasi Mandiri'}) disimpan ke src/infrastructure/crypto/license-public-key.ts! Jalankan npm run build untuk rilis.`,
             );
           } catch (err) {
             alert('Gagal sinkronisasi Public Key: ' + (err && err.message ? err.message : err));
@@ -1060,21 +1116,21 @@
           }
           const req = lastDecodedTfreq;
           const compareFp = activePublicFp || (appEmbeddedPublicKey && appEmbeddedPublicKey.fingerprint) || null;
-          const fpMismatch = Boolean(req.vendor_key_fp && compareFp && req.vendor_key_fp !== compareFp);
+          const fpMismatch = Boolean(
+            appStrictIssuerOnly && req.vendor_key_fp && compareFp && req.vendor_key_fp !== compareFp,
+          );
 
           statusEl.classList.remove('hidden');
           statusEl.className = fpMismatch ? 'alert alert-amber' : 'alert alert-info';
           statusEl.style.margin = '8px 0 0';
           statusEl.style.padding = '8px 10px';
           statusEl.innerHTML =
-            `<strong>✓ Kode Permintaan Pembeli Terbaca:</strong><br/>` +
+            `<strong>✓ Identitas Perangkat Pembeli Terbaca:</strong><br/>` +
             `Usaha: <strong>${escapeHtml(req.business_name || '-')}</strong> • Perangkat: <code>${escapeHtml(req.device_id)}</code> • Key: <code>${escapeHtml(req.device_key)}</code>` +
             (req.device_name ? ` (${escapeHtml(req.device_name)})` : '') +
             (fpMismatch
-              ? `<br/><strong style="color:#991b1b">⚠ Perhatian Vendor Seal:</strong> Aplikasi pembeli memakai Public Key <code>${escapeHtml(req.vendor_key_fp)}</code>, berbeda dengan kunci Admin aktif (<code>${escapeHtml(compareFp)}</code>). Pastikan Anda memuat Private Key yang sesuai atau perbarui aplikasi pembeli.`
-              : req.vendor_key_fp
-                ? `<br/><span class="badge badge-teal">Vendor Seal Cocok: ${escapeHtml(req.vendor_key_fp)}</span>`
-                : '');
+              ? `<br/><strong style="color:#991b1b">⚠ Mode Ketat Berbeda:</strong> Aplikasi pembeli terkunci ke <code>${escapeHtml(req.vendor_key_fp)}</code>, berbeda dari kunci aktif (<code>${escapeHtml(compareFp)}</code>).`
+              : `<br/><span class="badge badge-teal">Siap Terbitkan Lisensi Device-Bound (Langsung Aktif di Perangkat Pembeli)</span>`);
         }
 
         function setBindingMode(mode) {
@@ -1118,10 +1174,12 @@
         async function updateKeyUi() {
           const pill = $('key-status-pill');
           const hasKey = Boolean(activePrivateKey && activePublicJwk);
+          const strictToggle = $('strict-mode-toggle');
+          const wantStrict = Boolean(strictToggle && strictToggle.checked);
           if (hasKey) {
             const fp = await computePublicKeyFingerprint(activePublicJwk);
             activePublicFp = fp;
-            pill.textContent = `Kunci Aktif • Fingerprint: ${fp}`;
+            pill.textContent = `Kunci Aktif • ID Penerbit: ${fp}`;
             pill.classList.add('ready');
             $('need-key-banner').classList.add('hidden');
             $('btn-generate-license').disabled = false;
@@ -1129,7 +1187,8 @@
             $('btn-download-public').disabled = false;
             $('btn-copy-pubkey-snippet').disabled = false;
             $('public-key-snippet').textContent =
-              `// Public Key Fingerprint: ${fp}\n` +
+              `// ID Kunci Penerbit: ${fp}\n` +
+              `export const STRICT_ISSUER_KEY_ONLY = ${wantStrict ? 'true' : 'false'};\n\n` +
               `export const EMBEDDED_LICENSE_PUBLIC_KEY_JWK: JsonWebKey = {\n` +
               `  kty: 'EC',\n` +
               `  crv: 'P-256',\n` +
@@ -1139,7 +1198,7 @@
               `};`;
           } else {
             activePublicFp = null;
-            pill.textContent = 'Kunci Privat: Belum Dimuat';
+            pill.textContent = 'Kunci Penerbit: Belum Dimuat';
             pill.classList.remove('ready');
             $('need-key-banner').classList.remove('hidden');
             $('btn-generate-license').disabled = true;
@@ -1323,8 +1382,16 @@
         handlePrivateKeyFileInput($('quick-private-key-input'));
         handlePrivateKeyFileInput($('private-key-file'));
 
-        // Generate New Keypair
-        $('btn-new-keypair').addEventListener('click', async () => {
+        // Strict mode checkbox live preview update
+        const strictToggleEl = $('strict-mode-toggle');
+        if (strictToggleEl) {
+          strictToggleEl.addEventListener('change', () => {
+            updateKeyUi();
+          });
+        }
+
+        // Generate New Keypair (shared by Tab 1 quick button and Tab 2 button)
+        async function createFreshKeypair() {
           try {
             const kp = await crypto.subtle.generateKey(
               { name: 'ECDSA', namedCurve: 'P-256' },
@@ -1333,11 +1400,13 @@
             );
             const privJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
             await loadPrivateKeyFromJwk(privJwk);
-            showToast('Pasangan kunci ECDSA P-256 baru dibuat! Segera unduh & amankan Private Key Anda.');
+            showToast('Kunci ECDSA P-256 baru aktif! Anda bisa langsung menerbitkan lisensi (simpan backup Private Key di Tab 2).');
           } catch (err) {
             alert('Gagal membuat keypair: ' + (err && err.message ? err.message : err));
           }
-        });
+        }
+        $('btn-new-keypair').addEventListener('click', createFreshKeypair);
+        $('btn-quick-new-keypair').addEventListener('click', createFreshKeypair);
 
         $('btn-download-private').addEventListener('click', () => {
           if (!activePrivateJwk) return;
@@ -1360,7 +1429,7 @@
         $('issue-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           if (!activePrivateKey || !activePublicJwk) {
-            alert('Muat atau buat Private Key terlebih dahulu.');
+            alert('Muat atau buat Kunci Penerbit terlebih dahulu.');
             return;
           }
 
@@ -1418,10 +1487,19 @@
           );
           const signatureBase64 = bytesToBase64(new Uint8Array(sigBuf));
 
+          // Public-only issuer key embedded inside .tflowlic.json (NEVER includes private key `d`)
+          const issuerPublicKey = {
+            kty: 'EC',
+            crv: 'P-256',
+            x: activePublicJwk.x,
+            y: activePublicJwk.y,
+            ext: true,
+          };
+
           // Self-verify immediately using matching public key
           const verifyPubKey = await crypto.subtle.importKey(
             'jwk',
-            activePublicJwk,
+            issuerPublicKey,
             { name: 'ECDSA', namedCurve: 'P-256' },
             false,
             ['verify'],
@@ -1437,11 +1515,20 @@
             return;
           }
 
+          const integrityHash = await computeLicenseIntegrityHash({
+            algorithm: 'ECDSA-P256-SHA256',
+            issuerPublicKey,
+            payload,
+            signatureBase64,
+          });
+
           const licenseObj = {
             formatVersion: 1,
             algorithm: 'ECDSA-P256-SHA256',
+            issuerPublicKey,
             payload,
             signatureBase64,
+            integrityHash,
           };
 
           lastIssuedJson = JSON.stringify(licenseObj, null, 2);
@@ -1541,16 +1628,35 @@
 
         $('btn-run-verify').addEventListener('click', async () => {
           const out = $('verify-output');
-          const pubJwk = overrideVerifyPubJwk || activePublicJwk || appEmbeddedPublicKey;
-          if (!pubJwk) {
-            out.className = 'alert alert-amber';
-            out.innerHTML = 'Muat kunci vendor (Private/Public key) terlebih dahulu untuk memverifikasi.';
-            return;
-          }
           try {
             const lic = JSON.parse(normalizeLicenseJsonInput($('verify-lic-text').value));
             if (!lic || !lic.payload || !lic.signatureBase64) {
               throw new Error('Struktur JSON lisensi tidak lengkap.');
+            }
+            if (lic.issuerPublicKey && 'd' in lic.issuerPublicKey && lic.issuerPublicKey.d) {
+              throw new Error('File tidak aman: mengandung komponen private key (d).');
+            }
+            const pubJwk =
+              overrideVerifyPubJwk || lic.issuerPublicKey || activePublicJwk || appEmbeddedPublicKey;
+            if (!pubJwk) {
+              out.className = 'alert alert-amber';
+              out.innerHTML =
+                'File lisensi format klasik tanpa issuerPublicKey — unggah file Public Key Penerbit di atas untuk memverifikasi.';
+              return;
+            }
+            if (lic.integrityHash) {
+              const expectedHash = await computeLicenseIntegrityHash({
+                algorithm: lic.algorithm || 'ECDSA-P256-SHA256',
+                issuerPublicKey: lic.issuerPublicKey || undefined,
+                payload: lic.payload,
+                signatureBase64: lic.signatureBase64,
+              });
+              if (expectedHash.toLowerCase() !== String(lic.integrityHash).trim().toLowerCase()) {
+                out.className = 'alert alert-danger';
+                out.innerHTML =
+                  '<strong>TIDAK VALID (Checksum Integritas SHA-256 Tidak Cocok)</strong><br/>Isi file lisensi telah dimodifikasi atau rusak saat disalin.';
+                return;
+              }
             }
             const pubKey = await crypto.subtle.importKey(
               'jwk',
@@ -1569,7 +1675,7 @@
             if (!valid) {
               out.className = 'alert alert-danger';
               out.innerHTML =
-                '<strong>TIDAK VALID (Signature Mismatch / Tampered)</strong><br/>Tanda tangan digital tidak cocok dengan Public Key ini atau isi lisensi sudah dimodifikasi.';
+                '<strong>TIDAK VALID (Signature Mismatch / Tampered)</strong><br/>Tanda tangan digital ECDSA P-256 tidak cocok atau isi lisensi sudah dimodifikasi.';
               return;
             }
             const fp = await computePublicKeyFingerprint(pubJwk);
@@ -1589,8 +1695,8 @@
 
             out.className = isExpired ? 'alert alert-amber' : 'alert alert-info';
             out.innerHTML =
-              `<strong>${isExpired ? 'TERVERIFIKASI (KEDALUWARSA)' : 'VALID & ASLI (ECDSA P-256 Terverifikasi)'}</strong><br/>` +
-              `Vendor Public Key: <code>${escapeHtml(fp)}</code><br/>` +
+              `<strong>${isExpired ? 'TERVERIFIKASI (KEDALUWARSA)' : 'VALID & ASLI (ECDSA P-256 + SHA-256 Terverifikasi)'}</strong><br/>` +
+              `ID Kunci Penerbit: <code>${escapeHtml(fp)}</code> ${lic.issuerPublicKey ? '(tertanam di file — langsung aktif tanpa Vendor Seal)' : '(kunci eksternal/bawaan)'}<br/>` +
               `License ID: <code>${escapeHtml(lic.payload.license_id)}</code><br/>` +
               `Pembeli: <strong>${escapeHtml(lic.payload.licensee_name)}</strong> (${escapeHtml(lic.payload.licensee_email || '-')})<br/>` +
               `Paket: <strong>${escapeHtml(lic.payload.tier)}</strong> • Maks ${lic.payload.max_businesses} usaha, ${lic.payload.max_members} anggota, ${lic.payload.max_devices} perangkat<br/>` +

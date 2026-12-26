@@ -85,18 +85,20 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await expect(page.getByTestId('device-unique-key')).toHaveText(/^TFKEY-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
       await expect(page.getByTestId('btn-copy-device-request')).toBeVisible();
       await expect(page.getByText('Status Lisensi Offline')).toBeVisible();
-      await expect(page.getByTestId('app-pubkey-fingerprint')).toBeVisible();
+      await expect(page.getByTestId('license-verification-mode')).toContainText(
+        /Kompatibel Langsung dengan License Generator Admin/i,
+      );
 
       // Test pasting a tampered/invalid JSON shows clear inline error feedback
       await page.getByTestId('license-json-textarea').fill('{"formatVersion":1,"algorithm":"ECDSA-P256-SHA256","payload":{"license_id":"TFL-FAKE","product":"TaskFlow UMKM","tier":"business_plus","licensee_name":"Test","licensee_email":"","max_businesses":99,"max_members":99,"max_devices":5,"issued_at":"2026-01-01T00:00:00.000Z","expires_at":null,"transfer_policy":""},"signatureBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}');
       await page.getByTestId('btn-activate-license').click();
       await expect(page.getByTestId('license-feedback-banner')).toContainText(
-        /tidak cocok dengan Kunci Verifikasi Penerbit aplikasi/i,
+        /Tanda tangan digital lisensi tidak valid/i,
       );
     }
   });
 
-  test('generates distinct unique Device ID and Device Key on two different browser devices while keeping Vendor Seal consistent', async ({
+  test('generates distinct unique Device ID and Device Key on two different browser devices', async ({
     browser,
     viewport,
   }) => {
@@ -120,9 +122,9 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await expect(p.getByTestId('device-unique-id')).toHaveText(/^TFDEV-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
       const deviceId = (await p.getByTestId('device-unique-id').textContent())?.trim() ?? '';
       const deviceKey = (await p.getByTestId('device-unique-key').textContent())?.trim() ?? '';
-      const vendorSeal = (await p.getByTestId('app-pubkey-fingerprint').textContent())?.trim() ?? '';
+      await expect(p.getByTestId('license-verification-mode')).toContainText(/ECDSA P-256/i);
       await ctx.close();
-      return { deviceId, deviceKey, vendorSeal };
+      return { deviceId, deviceKey };
     }
 
     const devA = await onboardAndReadDeviceLicenseInfo('dev.a', 'Usaha Perangkat A');
@@ -130,7 +132,5 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
 
     expect(devA.deviceId).not.toBe(devB.deviceId);
     expect(devA.deviceKey).not.toBe(devB.deviceKey);
-    expect(devA.vendorSeal).toBe(devB.vendorSeal);
-    expect(devA.vendorSeal).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
   });
 });

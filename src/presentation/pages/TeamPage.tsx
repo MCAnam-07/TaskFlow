@@ -1,5 +1,6 @@
-import { Plus, Shield, Users } from 'lucide-react';
+import { Cloud, Copy, Link2, Plus, Shield, Users } from 'lucide-react';
 import * as React from 'react';
+import type { CreatedTeamInvite } from '@/application/services/cloud-sync.service';
 import type { MemberWorkloadSummary } from '@/application/services/team.service';
 import type { AuditLog, RoleCode } from '@/domain/entities/types';
 import {
@@ -35,6 +36,8 @@ export const TeamPage: React.FC = () => {
   const dataRevision = useAppStore((s) => s.dataRevision);
   const notify = useAppStore((s) => s.notify);
   const activeBusiness = useAppStore((s) => s.activeBusiness);
+  const cloudSyncStatus = useAppStore((s) => s.cloudSyncStatus);
+  const setRoute = useAppStore((s) => s.setRoute);
 
   const [tab, setTab] = React.useState<'members' | 'roles' | 'activity'>('members');
   const [workloads, setWorkloads] = React.useState<MemberWorkloadSummary[]>([]);
@@ -50,6 +53,10 @@ export const TeamPage: React.FC = () => {
   const [roleCode, setRoleCode] = React.useState<RoleCode>('staff');
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
+
+  // Multi-device Online Invite Modal
+  const [inviteLoadingId, setInviteLoadingId] = React.useState<string | null>(null);
+  const [createdInvite, setCreatedInvite] = React.useState<CreatedTeamInvite | null>(null);
 
   const canManage = session ? hasPermission(session.role, 'team:manage') : false;
   const tz = activeBusiness?.timezone ?? 'Asia/Makassar';
@@ -99,7 +106,13 @@ export const TeamPage: React.FC = () => {
       setUsername('');
       setPassword('');
       bumpRevision();
-      notify({ type: 'success', title: 'Anggota tim berhasil ditambahkan' });
+      notify({
+        type: 'success',
+        title: 'Anggota tim berhasil ditambahkan',
+        description: cloudSyncStatus.bound
+          ? 'Klik "Undang Perangkat" pada kartu anggota untuk menyambungkan HP/laptop mereka.'
+          : undefined,
+      });
     } catch (err) {
       notify({
         type: 'error',
@@ -109,11 +122,34 @@ export const TeamPage: React.FC = () => {
     }
   };
 
+  const handleCreateDeviceInvite = async (memberId: string) => {
+    const ctx = getAuthContext();
+    if (!container || !ctx) return;
+    setInviteLoadingId(memberId);
+    try {
+      const inv = await container.cloudSync.createTeamInvite(ctx, memberId, { expiresHours: 72 });
+      setCreatedInvite(inv);
+      notify({
+        type: 'success',
+        title: `Kode undangan untuk ${inv.memberName} dibuat`,
+        description: 'Kirim tautan atau kode TFJOIN ke perangkat anggota.',
+      });
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Gagal membuat undangan online',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setInviteLoadingId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Manajemen Tim & Hak Akses"
-        subtitle="Kelola anggota, beban kerja tugas, peran RBAC (diterapkan di domain layer), dan riwayat aktivitas."
+        subtitle="Kelola anggota, beban kerja tugas, peran RBAC, serta undangan perangkat tim online (Supabase) di bawah kendali Owner."
         actions={
           canManage ? (
             <Button variant="accent" size="sm" onClick={() => setModalOpen(true)}>
@@ -122,6 +158,25 @@ export const TeamPage: React.FC = () => {
           ) : undefined
         }
       />
+
+      {canManage && !cloudSyncStatus.bound && (
+        <div className="rounded-xl border border-[#20A88A]/40 bg-[#DFF5EF]/50 dark:bg-[#123d35]/40 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5">
+            <Cloud className="h-4 w-4 text-[#20A88A] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-foreground">
+                Ingin anggota tim mengakses dari HP / Laptop masing-masing secara online?
+              </p>
+              <p className="text-muted-foreground">
+                Aktifkan <strong>Sinkronisasi Online (Supabase)</strong> agar Owner bisa membagikan kode gabung per peran (Admin, Supervisor, Staff, Viewer) sambil tetap memegang kendali penuh data.
+              </p>
+            </div>
+          </div>
+          <Button size="sm" variant="accent" onClick={() => setRoute('settings')}>
+            <Cloud className="h-3.5 w-3.5" /> Atur di Pengaturan
+          </Button>
+        </div>
+      )}
 
       <div className="flex gap-1.5 bg-card border border-border rounded-xl p-1.5 w-fit">
         {(
@@ -203,57 +258,95 @@ export const TeamPage: React.FC = () => {
                 </div>
 
                 {canManage && (
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-border">
-                    <Select
-                      aria-label={`Role ${w.member.full_name}`}
-                      value={w.member.role_code}
-                      onChange={async (e) => {
-                        const ctx = getAuthContext();
-                        if (!container || !ctx) return;
-                        try {
-                          await container.team.updateMember(ctx, w.member.id, {
-                            role_code: e.target.value as RoleCode,
-                          });
-                          bumpRevision();
-                          notify({ type: 'success', title: 'Peran anggota diperbarui' });
-                        } catch (err) {
-                          notify({
-                            type: 'error',
-                            title: 'Tidak dapat mengubah peran',
-                            description: err instanceof Error ? err.message : undefined,
-                          });
-                        }
-                      }}
-                      className="h-8 text-xs max-w-[180px]"
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABELS[r]}
-                        </option>
-                      ))}
-                    </Select>
-
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="text-muted-foreground">Aktif</span>
-                      <Switch
-                        checked={w.member.is_active}
-                        ariaLabel={`Aktifkan ${w.member.full_name}`}
-                        onCheckedChange={async (checked) => {
+                  <div className="space-y-2 pt-2 border-t border-border">
+                    <div className="flex items-center justify-between gap-3">
+                      <Select
+                        aria-label={`Role ${w.member.full_name}`}
+                        value={w.member.role_code}
+                        onChange={async (e) => {
                           const ctx = getAuthContext();
                           if (!container || !ctx) return;
+                          const nextRole = e.target.value as RoleCode;
                           try {
-                            await container.team.updateMember(ctx, w.member.id, { is_active: checked });
+                            await container.team.updateMember(ctx, w.member.id, {
+                              role_code: nextRole,
+                            });
+                            void container.cloudSync
+                              .syncMemberAccessChange(ctx, w.member.id, nextRole, w.member.is_active)
+                              .catch(() => {});
                             bumpRevision();
+                            notify({ type: 'success', title: 'Peran anggota diperbarui' });
                           } catch (err) {
                             notify({
                               type: 'error',
-                              title: 'Gagal mengubah status',
+                              title: 'Tidak dapat mengubah peran',
                               description: err instanceof Error ? err.message : undefined,
                             });
                           }
                         }}
-                      />
+                        className="h-8 text-xs max-w-[180px]"
+                      >
+                        {ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {ROLE_LABELS[r]}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-muted-foreground">Aktif</span>
+                        <Switch
+                          checked={w.member.is_active}
+                          ariaLabel={`Aktifkan ${w.member.full_name}`}
+                          onCheckedChange={async (checked) => {
+                            const ctx = getAuthContext();
+                            if (!container || !ctx) return;
+                            try {
+                              await container.team.updateMember(ctx, w.member.id, { is_active: checked });
+                              void container.cloudSync
+                                .syncMemberAccessChange(ctx, w.member.id, w.member.role_code, checked)
+                                .catch(() => {});
+                              bumpRevision();
+                            } catch (err) {
+                              notify({
+                                type: 'error',
+                                title: 'Gagal mengubah status',
+                                description: err instanceof Error ? err.message : undefined,
+                              });
+                            }
+                          }}
+                        />
+                      </div>
                     </div>
+
+                    {w.member.is_active && (
+                      <div className="flex justify-end">
+                        <Button
+                          size="sm"
+                          variant={cloudSyncStatus.bound ? 'secondary' : 'outline'}
+                          data-testid={`btn-invite-member-${w.member.id}`}
+                          disabled={inviteLoadingId === w.member.id}
+                          onClick={() => {
+                            if (!cloudSyncStatus.bound) {
+                              setRoute('settings');
+                              notify({
+                                type: 'info',
+                                title: 'Aktifkan Sinkronisasi Online dulu',
+                                description:
+                                  'Buka tab Sinkronisasi Online (Supabase) di Pengaturan untuk mengaktifkan undangan multi-perangkat.',
+                              });
+                              return;
+                            }
+                            void handleCreateDeviceInvite(w.member.id);
+                          }}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          {inviteLoadingId === w.member.id
+                            ? 'Membuat Kode...'
+                            : 'Undang ke Perangkat Lain (Online)'}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
               </CardContent>
@@ -308,11 +401,12 @@ export const TeamPage: React.FC = () => {
         </Card>
       )}
 
+      {/* Add Member Modal */}
       <Modal
         open={modalOpen}
         onOpenChange={setModalOpen}
         title="Tambah Anggota Tim"
-        description="Membuat profil anggota beserta akun login lokal pada perangkat ini."
+        description="Membuat profil anggota beserta peran RBAC. Setelah disimpan, Anda dapat mengundangnya ke HP/laptop lain."
       >
         <form onSubmit={(e) => void handleAddMember(e)} className="space-y-3">
           <div>
@@ -362,6 +456,83 @@ export const TeamPage: React.FC = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Created Multi-Device Invite Modal */}
+      <Modal
+        open={Boolean(createdInvite)}
+        onOpenChange={(open) => {
+          if (!open) setCreatedInvite(null);
+        }}
+        title={createdInvite ? `Undangan Perangkat — ${createdInvite.memberName}` : 'Undangan Perangkat'}
+        description="Kirim tautan atau kode di bawah ke HP/laptop anggota. Hak akses mengikuti peran yang ditetapkan Owner dan dapat dicabut kapan saja."
+      >
+        {createdInvite && (
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between rounded-lg bg-[#DFF5EF]/60 dark:bg-[#123d35]/50 p-3">
+              <div>
+                <p className="font-bold text-foreground">{createdInvite.memberName}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Berlaku hingga: {formatDateTime(createdInvite.expiresAt, tz)}
+                </p>
+              </div>
+              <Badge variant="teal">{ROLE_LABELS[createdInvite.role]}</Badge>
+            </div>
+
+            {createdInvite.joinUrl && (
+              <div>
+                <Label>Tautan Gabung 1-Klik (Vercel)</Label>
+                <div className="flex gap-2">
+                  <Input readOnly value={createdInvite.joinUrl} className="font-mono text-[11px]" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(createdInvite.joinUrl);
+                      notify({ type: 'success', title: 'Tautan gabung disalin!' });
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Salin
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <Label>Kode Gabung Tim (TFJOIN:...)</Label>
+              <textarea
+                readOnly
+                rows={3}
+                value={createdInvite.inviteToken}
+                className="w-full rounded-lg border border-input bg-muted/40 p-2 font-mono text-[11px]"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(createdInvite.inviteToken);
+                  notify({ type: 'success', title: 'Kode TFJOIN disalin!' });
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" /> Salin Kode
+              </Button>
+              <Button
+                type="button"
+                variant="accent"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(createdInvite.whatsappMessage);
+                  notify({ type: 'success', title: 'Pesan WhatsApp undangan disalin!' });
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" /> Salin Pesan WhatsApp
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

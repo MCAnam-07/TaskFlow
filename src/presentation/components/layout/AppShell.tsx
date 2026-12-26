@@ -4,6 +4,7 @@ import {
   Building2,
   Calendar,
   CheckSquare,
+  Cloud,
   FolderKanban,
   LayoutDashboard,
   Lock,
@@ -11,6 +12,7 @@ import {
   Menu,
   Moon,
   Package,
+  RefreshCw,
   Settings,
   ShoppingBag,
   ShoppingCart,
@@ -60,6 +62,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const activeRoute = useAppStore((s) => s.activeRoute);
   const theme = useAppStore((s) => s.theme);
   const isOnline = useAppStore((s) => s.isOnline);
+  const cloudSyncStatus = useAppStore((s) => s.cloudSyncStatus);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
   const setRoute = useAppStore((s) => s.setRoute);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const switchBusiness = useAppStore((s) => s.switchBusiness);
@@ -224,9 +228,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </span>
                 <Badge variant={isOnline ? 'teal' : 'amber'} className="hidden sm:inline-flex">
                   {isOnline ? (
-                    <>
-                      <Wifi className="h-3 w-3" /> Lokal Siap
-                    </>
+                    cloudSyncStatus.bound ? (
+                      <>
+                        <Cloud className="h-3 w-3" /> Cloud Sync Aktif
+                      </>
+                    ) : (
+                      <>
+                        <Wifi className="h-3 w-3" /> Lokal Siap
+                      </>
+                    )
                   ) : (
                     <>
                       <WifiOff className="h-3 w-3" /> Mode Offline
@@ -242,6 +252,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <Badge variant="amber" className="sm:hidden">
                 <WifiOff className="h-3 w-3" /> Offline
               </Badge>
+            )}
+            {cloudSyncStatus.bound && (
+              <Button
+                size="icon"
+                variant="ghost"
+                data-testid="btn-header-sync"
+                aria-label="Sinkronkan data dengan Supabase"
+                title={cloudSyncStatus.syncing ? 'Menyinkronkan...' : 'Sinkronkan sekarang (Supabase)'}
+                disabled={cloudSyncStatus.syncing || !isOnline}
+                onClick={() => void triggerCloudSync(false)}
+              >
+                <RefreshCw className={cn('h-4 w-4 text-[#20A88A]', cloudSyncStatus.syncing && 'animate-spin')} />
+              </Button>
             )}
             <Button
               size="icon"

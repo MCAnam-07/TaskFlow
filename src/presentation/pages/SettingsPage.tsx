@@ -48,10 +48,11 @@ import {
   Select,
   Switch,
 } from '@/presentation/components/ui/primitives';
+import { CloudSyncSettingsTab } from '@/presentation/components/settings/CloudSyncSettingsTab';
 import { formatDate, formatDateTime } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
 
-type SettingsTab = 'business' | 'security' | 'backup' | 'license' | 'audit';
+type SettingsTab = 'business' | 'sync' | 'security' | 'backup' | 'license' | 'audit';
 
 export const SettingsPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
@@ -387,6 +388,7 @@ export const SettingsPage: React.FC = () => {
         {(
           [
             { key: 'business', label: 'Profil & Multi-Usaha' },
+            { key: 'sync', label: 'Sinkronisasi Online (Supabase)' },
             { key: 'security', label: 'Keamanan & PIN' },
             { key: 'backup', label: 'Backup & Restore' },
             { key: 'license', label: 'Lisensi Offline' },
@@ -1254,6 +1256,8 @@ export const SettingsPage: React.FC = () => {
             </CardContent>
           </Card>
         </div>
+      ) : tab === 'sync' ? (
+        <CloudSyncSettingsTab />
       ) : (
         <div className="space-y-4">
           <Card>

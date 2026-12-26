@@ -6,6 +6,7 @@ import { AutomationService } from '@/application/services/automation.service';
 import { BackupService } from '@/application/services/backup.service';
 import { BusinessService } from '@/application/services/business.service';
 import { CalendarService } from '@/application/services/calendar.service';
+import { CloudSyncService } from '@/application/services/cloud-sync.service';
 import { CustomerService } from '@/application/services/customer.service';
 import { DocumentService } from '@/application/services/document.service';
 import { ExportService } from '@/application/services/export.service';
@@ -22,6 +23,7 @@ import type { PlatformAdapter } from '@/domain/ports/platform.port';
 import type { StorageAdapter } from '@/domain/ports/storage.port';
 import { DefaultPlatformAdapter } from '@/infrastructure/platform/platform.adapter';
 import { createStorageAdapter } from '@/infrastructure/storage/storage-factory';
+import type { CloudSyncTransport } from '@/infrastructure/sync/supabase-sync.client';
 
 export interface AppContainer {
   storage: StorageAdapter;
@@ -46,6 +48,7 @@ export interface AppContainer {
   exporter: ExportService;
   backup: BackupService;
   license: LicenseService;
+  cloudSync: CloudSyncService;
 }
 
 let singletonPromise: Promise<AppContainer> | null = null;
@@ -55,6 +58,7 @@ export async function createAppContainer(options?: {
   platform?: PlatformAdapter;
   licensePublicKeyJwk?: JsonWebKey;
   strictIssuerOnly?: boolean;
+  syncTransport?: CloudSyncTransport;
 }): Promise<AppContainer> {
   const storage = options?.storage ?? createStorageAdapter();
   await storage.init();
@@ -87,6 +91,13 @@ export async function createAppContainer(options?: {
     options?.licensePublicKeyJwk,
     options?.strictIssuerOnly,
   );
+  const cloudSync = new CloudSyncService(
+    storage,
+    auth,
+    license,
+    seed,
+    options?.syncTransport,
+  );
 
   return {
     storage,
@@ -111,6 +122,7 @@ export async function createAppContainer(options?: {
     exporter,
     backup,
     license,
+    cloudSync,
   };
 }
 

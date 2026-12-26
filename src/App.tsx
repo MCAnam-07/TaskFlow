@@ -27,6 +27,10 @@ export function App(): React.ReactElement {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setOnline = useAppStore((s) => s.setOnline);
   const getAuthContext = useAppStore((s) => s.getAuthContext);
+  const isOnline = useAppStore((s) => s.isOnline);
+  const dataRevision = useAppStore((s) => s.dataRevision);
+  const cloudSyncBound = useAppStore((s) => s.cloudSyncStatus.bound);
+  const triggerCloudSync = useAppStore((s) => s.triggerCloudSync);
 
   React.useEffect(() => {
     void bootstrap();
@@ -34,7 +38,10 @@ export function App(): React.ReactElement {
 
   // Monitor offline/online status
   React.useEffect(() => {
-    const onOnline = () => setOnline(true);
+    const onOnline = () => {
+      setOnline(true);
+      void triggerCloudSync(true);
+    };
     const onOffline = () => setOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -42,19 +49,40 @@ export function App(): React.ReactElement {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [setOnline]);
+  }, [setOnline, triggerCloudSync]);
 
-  // Run local foreground scheduler on app resume (Android & Web)
+  // Run local foreground scheduler + cloud sync on app resume (Android & Web)
   React.useEffect(() => {
     if (!container || !session) return;
     const unsub = container.platform.onAppResume(() => {
       const ctx = getAuthContext();
       if (ctx) {
         void container.automation.runScheduledChecks(ctx).catch(() => {});
+        void triggerCloudSync(true);
       }
     });
     return unsub;
-  }, [container, session, getAuthContext]);
+  }, [container, session, getAuthContext, triggerCloudSync]);
+
+  // Debounced auto-sync after local changes when bound to Supabase
+  React.useEffect(() => {
+    if (!session || !isOnline || !cloudSyncBound || dataRevision === 0) return;
+    const timer = window.setTimeout(() => {
+      void triggerCloudSync(true);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [session, isOnline, cloudSyncBound, dataRevision, triggerCloudSync]);
+
+  // Periodic background pull/push every 25s while active & online so team devices stay in sync
+  React.useEffect(() => {
+    if (!session || !isOnline || !cloudSyncBound) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void triggerCloudSync(true);
+      }
+    }, 25000);
+    return () => window.clearInterval(interval);
+  }, [session, isOnline, cloudSyncBound, triggerCloudSync]);
 
   if (!initialized) {
     return (

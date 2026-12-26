@@ -39,6 +39,7 @@
 - **Keamanan Lokal:** Password & PIN opsional di-hash menggunakan `PBKDF2-SHA256`.
 - **Backup & Restore:** Full/Selective JSON dan **AES-256-GCM Encrypted Backup** dengan checksum `SHA-256`, validasi tamper, pratinjau restore, dan resolusi konflik.
 - **Lisensi Offline:** Verifikasi tanda tangan digital **ECDSA P-256** lokal (hanya *public key* di aplikasi; alat penerbit terpisah di `tools/license-issuer/`) dengan kebijakan **Non-Lockout** (ekspor & restore selalu terbuka).
+- **Sinkronisasi Online Multi-Perangkat (Opsional — Supabase + Vercel):** Tetap 100% offline-first, sekaligus mendukung kolaborasi tim lintas perangkat melalui `supabase/schema.sql` dengan penegakan RBAC per peran di level PostgreSQL, kode/link undangan `TFJOIN:...`, serta kendali penuh & pencabutan akses perangkat jarak jauh (*kill-switch*) di tangan Owner.
 
 ---
 
@@ -68,6 +69,7 @@ npm run android:build
 
 ## Dokumentasi Lengkap
 
+- [Panduan Deploy Online (Supabase Free + Vercel) & Sinkronisasi Tim Multi-Perangkat](docs/DEPLOY_SUPABASE_VERCEL.md)
 - [Arsitektur & Skema 51 Tabel](docs/ARCHITECTURE.md)
 - [Panduan Instalasi & Build PWA / Android APK](docs/INSTALLATION.md)
 - [Panduan Penggunaan Aplikasi](docs/USER_GUIDE.md)

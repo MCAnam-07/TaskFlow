@@ -134,6 +134,7 @@ export interface BusinessSettings extends TenantEntity {
 export interface User extends BaseEntity {
   username: string;
   email: string;
+  email_verified_at?: string | null;
   full_name: string;
   phone: string;
   password_hash: string;
@@ -141,6 +142,11 @@ export interface User extends BaseEntity {
   pin_hash: string | null;
   pin_salt: string | null;
   pin_enabled: boolean;
+  totp_enabled?: boolean;
+  totp_secret?: string | null;
+  totp_provider_label?: string | null;
+  totp_recovery_hashes?: string[];
+  totp_enrolled_at?: string | null;
   is_active: boolean;
   last_login_at: string | null;
 }

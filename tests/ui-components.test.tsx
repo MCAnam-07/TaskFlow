@@ -30,6 +30,8 @@ describe('UI Component Integration (React Testing Library)', () => {
     expect(screen.getByText(/Atur Pekerjaan\. Otomatiskan Proses\. Kembangkan Usaha\./i)).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/Nama Pemilik/i), 'Dian Pertiwi');
+    await user.type(screen.getByLabelText(/Email Pemilik/i), 'dian@kuetradisional.id');
+    await user.clear(screen.getByLabelText(/Username \*/i));
     await user.type(screen.getByLabelText(/Username \*/i), 'dian.umkm');
     await user.type(screen.getByLabelText(/Password Lokal/i), 'Password123!');
     await user.type(screen.getByLabelText(/Nama Usaha/i), 'Kue Tradisional Dian');

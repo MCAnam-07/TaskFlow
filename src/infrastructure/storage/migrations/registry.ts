@@ -5,7 +5,7 @@ export interface MigrationDefinition {
   description: string;
 }
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export const SCHEMA_MIGRATIONS: readonly MigrationDefinition[] = [
   {
@@ -19,5 +19,11 @@ export const SCHEMA_MIGRATIONS: readonly MigrationDefinition[] = [
     name: '002_indexes_and_automation_idempotency',
     checksum: 'v2-taskflow-umkm-indexes-idempotency',
     description: 'Penambahan indeks komposit multi-business (business_id + status/due_date/sku) dan indeks idempotency automation_logs.',
+  },
+  {
+    version: 3,
+    name: '003_email_verification_and_totp_2fa',
+    checksum: 'v3-taskflow-umkm-email-totp-recovery',
+    description: 'Penambahan verifikasi email, autentikasi 2 faktor (TOTP RFC 6238 / 2FAS Auth), dan kode pemulihan akun ter-hash.',
   },
 ] as const;

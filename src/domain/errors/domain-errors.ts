@@ -71,8 +71,8 @@ export class ConcurrencyConflictError extends DomainError {
 }
 
 export class AuthError extends DomainError {
-  constructor(message: string) {
-    super('AUTH_INVALID', message);
+  constructor(message: string, details?: Record<string, unknown>) {
+    super('AUTH_INVALID', message, details);
     this.name = 'AuthError';
   }
 }

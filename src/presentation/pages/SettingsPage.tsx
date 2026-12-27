@@ -9,7 +9,6 @@ import {
   FileUp,
   Fingerprint,
   KeyRound,
-  Lock,
   Plus,
   ShieldCheck,
   Upload,
@@ -48,6 +47,7 @@ import {
   Select,
   Switch,
 } from '@/presentation/components/ui/primitives';
+import { AccountSecuritySettingsTab } from '@/presentation/components/settings/AccountSecuritySettingsTab';
 import { CloudSyncSettingsTab } from '@/presentation/components/settings/CloudSyncSettingsTab';
 import { formatDate, formatDateTime } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
@@ -64,13 +64,22 @@ export const SettingsPage: React.FC = () => {
   const refreshWorkspace = useAppStore((s) => s.refreshWorkspace);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
   const switchBusiness = useAppStore((s) => s.switchBusiness);
+  const preferredSettingsTab = useAppStore((s) => s.preferredSettingsTab);
+  const consumePreferredSettingsTab = useAppStore((s) => s.consumePreferredSettingsTab);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const notify = useAppStore((s) => s.notify);
 
-  const [tab, setTab] = React.useState<SettingsTab>('business');
+  const [tab, setTab] = React.useState<SettingsTab>(preferredSettingsTab ?? 'business');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (preferredSettingsTab) {
+      setTab(preferredSettingsTab);
+      consumePreferredSettingsTab();
+    }
+  }, [preferredSettingsTab, consumePreferredSettingsTab]);
 
   // Business Profile state
   const [bizName, setBizName] = React.useState(activeBusiness?.name ?? '');
@@ -84,14 +93,9 @@ export const SettingsPage: React.FC = () => {
   // New Business Modal
   const [newBizModal, setNewBizModal] = React.useState(false);
   const [nbName, setNbName] = React.useState('');
+  const [nbEmail, setNbEmail] = React.useState(activeBusiness?.email ?? '');
   const [nbCat, setNbCat] = React.useState<BusinessCategory>('retail');
   const [nbTz, setNbTz] = React.useState('Asia/Makassar');
-
-  // Security & PIN
-  const [curPass, setCurPass] = React.useState('');
-  const [newPass, setNewPass] = React.useState('');
-  const [pinValue, setPinValue] = React.useState('');
-  const [pinEnabled, setPinEnabled] = React.useState(false);
 
   // Backup & Restore
   const [backupType, setBackupType] = React.useState<'full' | 'selective'>('full');
@@ -156,7 +160,7 @@ export const SettingsPage: React.FC = () => {
         container.license.getLicenseStatus(),
         container.storage.getCurrentSchemaVersion(),
       ]);
-      setPinEnabled(Boolean(user?.pin_enabled));
+      setNbEmail((prev) => prev || user?.email || activeBusiness?.email || '');
       setBackupHistory(bakHist);
       setImportHistory(impHist);
       setLicenseStatus(lic);
@@ -169,7 +173,7 @@ export const SettingsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [container, getAuthContext, canReadAudit]);
+  }, [container, getAuthContext, canReadAudit, activeBusiness?.email]);
 
   React.useEffect(() => {
     void loadAux();
@@ -206,6 +210,7 @@ export const SettingsPage: React.FC = () => {
     try {
       const created = await container.business.createBusiness(ctx, {
         name: nbName,
+        email: nbEmail,
         category: nbCat,
         timezone: nbTz,
       });
@@ -389,7 +394,7 @@ export const SettingsPage: React.FC = () => {
           [
             { key: 'business', label: 'Profil & Multi-Usaha' },
             { key: 'sync', label: 'Sinkronisasi Online (Supabase)' },
-            { key: 'security', label: 'Keamanan & PIN' },
+            { key: 'security', label: 'Keamanan, Email & 2FA' },
             { key: 'backup', label: 'Backup & Restore' },
             { key: 'license', label: 'Lisensi Offline' },
             { key: 'audit', label: 'Sistem & Audit Trail' },
@@ -502,99 +507,7 @@ export const SettingsPage: React.FC = () => {
           </Card>
         </div>
       ) : tab === 'security' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm flex items-center gap-2">
-                <Lock className="h-4 w-4 text-[#20A88A]" /> Kunci PIN Lokal Opsional
-              </CardTitle>
-              <CardDescription>
-                Lindungi perangkat usaha saat kasir atau staf meninggalkan layar. PIN di-hash dengan PBKDF2-SHA256.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Badge variant={pinEnabled ? 'teal' : 'neutral'}>
-                Status PIN: {pinEnabled ? 'Aktif' : 'Belum Aktif'}
-              </Badge>
-              <div className="flex gap-2">
-                <Input
-                  type="password"
-                  inputMode="numeric"
-                  placeholder="Masukkan PIN baru (4–6 angka)"
-                  value={pinValue}
-                  onChange={(e) => setPinValue(e.target.value)}
-                />
-                <Button
-                  variant="accent"
-                  onClick={async () => {
-                    if (!container || !session) return;
-                    try {
-                      await container.auth.setPin(session.userId, pinValue);
-                      setPinValue('');
-                      setPinEnabled(true);
-                      notify({ type: 'success', title: 'PIN keamanan lokal diaktifkan' });
-                    } catch (err) {
-                      notify({ type: 'error', title: 'PIN tidak valid', description: err instanceof Error ? err.message : undefined });
-                    }
-                  }}
-                >
-                  Simpan PIN
-                </Button>
-              </div>
-              {pinEnabled && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    if (!container || !session) return;
-                    await container.auth.disablePin(session.userId);
-                    setPinEnabled(false);
-                    notify({ type: 'info', title: 'PIN dinonaktifkan' });
-                  }}
-                >
-                  Nonaktifkan PIN
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Ganti Password Lokal</CardTitle>
-              <CardDescription>Password tidak pernah disimpan dalam bentuk teks polos.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Input
-                type="password"
-                placeholder="Password saat ini"
-                value={curPass}
-                onChange={(e) => setCurPass(e.target.value)}
-              />
-              <Input
-                type="password"
-                placeholder="Password baru (min. 6 karakter)"
-                value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
-              />
-              <Button
-                variant="primary"
-                onClick={async () => {
-                  if (!container || !session) return;
-                  try {
-                    await container.auth.changePassword(session.userId, curPass, newPass);
-                    setCurPass('');
-                    setNewPass('');
-                    notify({ type: 'success', title: 'Password berhasil diperbarui' });
-                  } catch (err) {
-                    notify({ type: 'error', title: 'Gagal mengubah password', description: err instanceof Error ? err.message : undefined });
-                  }
-                }}
-              >
-                Perbarui Password
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
+        <AccountSecuritySettingsTab onOpenSyncTab={() => setTab('sync')} />
       ) : tab === 'backup' ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1308,6 +1221,16 @@ export const SettingsPage: React.FC = () => {
       <Modal open={newBizModal} onOpenChange={setNewBizModal} title="Tambah Usaha Baru (Multi-Business)">
         <form onSubmit={(e) => void handleCreateNewBusiness(e)} className="space-y-3">
           <div><Label>Nama Usaha Baru *</Label><Input value={nbName} onChange={(e) => setNbName(e.target.value)} required /></div>
+          <div>
+            <Label>Email Usaha / Pemilik *</Label>
+            <Input
+              type="email"
+              value={nbEmail}
+              onChange={(e) => setNbEmail(e.target.value)}
+              placeholder="owner@usahaanda.id"
+              required
+            />
+          </div>
           <div>
             <Label>Jenis Usaha</Label>
             <Select value={nbCat} onChange={(e) => setNbCat(e.target.value as BusinessCategory)}>

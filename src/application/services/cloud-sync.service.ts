@@ -701,7 +701,8 @@ export class CloudSyncService {
         await this.userRepo.create({
           id: mem.user_id,
           username: cleanUsername,
-          email: mem.email || '',
+          email: (mem.email || '').trim().toLowerCase(),
+          email_verified_at: null,
           full_name: displayName,
           phone: mem.phone || '',
           password_hash: hashHex,
@@ -709,6 +710,11 @@ export class CloudSyncService {
           pin_hash: null,
           pin_salt: null,
           pin_enabled: false,
+          totp_enabled: false,
+          totp_secret: null,
+          totp_provider_label: null,
+          totp_recovery_hashes: [],
+          totp_enrolled_at: null,
           is_active: true,
           last_login_at: now,
           created_by: mem.user_id,
@@ -1109,6 +1115,140 @@ export class CloudSyncService {
       p_business_id: ctx.businessId,
       p_session_token: binding.sessionToken,
       p_invite_code: inviteCode,
+    });
+  }
+
+  private async resolveEndpointForEmailAuth(options?: {
+    overrideSupabaseUrl?: string;
+    overrideSupabaseKey?: string;
+  }): Promise<SupabaseEndpointConfig> {
+    if (options?.overrideSupabaseUrl?.trim() && options?.overrideSupabaseKey?.trim()) {
+      return validateSupabaseEndpointConfig(
+        options.overrideSupabaseUrl,
+        options.overrideSupabaseKey,
+      );
+    }
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) {
+      throw new ValidationError(
+        'Verifikasi Email Online memerlukan koneksi proyek Supabase (diisi lewat Vercel Env atau Pengaturan → Sinkronisasi Online). Untuk verifikasi 100% offline, gunakan 2FAS Auth (TOTP).',
+      );
+    }
+    return validateSupabaseEndpointConfig(cfg.supabaseUrl, cfg.supabaseKey);
+  }
+
+  /**
+   * Sends a real verification OTP / Magic Link email via Supabase Auth (`/auth/v1/otp`).
+   */
+  public async sendEmailVerificationOtp(
+    email: string,
+    options?: {
+      overrideSupabaseUrl?: string;
+      overrideSupabaseKey?: string;
+      redirectTo?: string;
+    },
+  ): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new ValidationError('Format email tidak valid.');
+    }
+    if (!this.transport.sendEmailOtp) {
+      throw new ValidationError('Transport verifikasi email tidak tersedia pada lingkungan ini.');
+    }
+    const endpoint = await this.resolveEndpointForEmailAuth(options);
+    const redirectTo =
+      options?.redirectTo ??
+      (typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${window.location.pathname}`
+        : undefined);
+    await this.transport.sendEmailOtp(endpoint, cleanEmail, redirectTo);
+  }
+
+  /**
+   * Verifies a 6-digit / 8-digit Email OTP code via Supabase Auth and optionally marks local user email verified.
+   */
+  public async verifyEmailVerificationOtp(params: {
+    email: string;
+    otpCode: string;
+    userId?: string;
+    overrideSupabaseUrl?: string;
+    overrideSupabaseKey?: string;
+  }): Promise<{ verifiedEmail: string }> {
+    if (!this.transport.verifyEmailOtp) {
+      throw new ValidationError('Transport verifikasi email tidak tersedia pada lingkungan ini.');
+    }
+    const endpoint = await this.resolveEndpointForEmailAuth(params);
+    const res = await this.transport.verifyEmailOtp(endpoint, params.email, params.otpCode);
+    if (params.userId) {
+      await this.auth.markEmailVerified(params.userId, res.email);
+    }
+    return { verifiedEmail: res.email };
+  }
+
+  /**
+   * Confirms email ownership from a Supabase Magic Link redirect (`#access_token=...`).
+   */
+  public async verifyEmailMagicLinkToken(params: {
+    accessToken: string;
+    userId?: string;
+    overrideSupabaseUrl?: string;
+    overrideSupabaseKey?: string;
+  }): Promise<{ verifiedEmail: string }> {
+    if (!this.transport.verifyAccessTokenEmail) {
+      throw new ValidationError('Transport verifikasi tautan email tidak tersedia.');
+    }
+    const endpoint = await this.resolveEndpointForEmailAuth(params);
+    const res = await this.transport.verifyAccessTokenEmail(endpoint, params.accessToken);
+    if (params.userId) {
+      await this.auth.markEmailVerified(params.userId, res.email);
+    }
+    return { verifiedEmail: res.email };
+  }
+
+  /**
+   * Recovers a forgotten password by verifying a real Supabase Auth Email OTP first,
+   * then updating the local PBKDF2 password hash atomically.
+   */
+  public async recoverPasswordViaSupabaseEmailOtp(params: {
+    identifier: string;
+    email: string;
+    otpCode: string;
+    newPassword: string;
+    overrideSupabaseUrl?: string;
+    overrideSupabaseKey?: string;
+  }): Promise<{ username: string; email: string }> {
+    const { verifiedEmail } = await this.verifyEmailVerificationOtp({
+      email: params.email,
+      otpCode: params.otpCode,
+      overrideSupabaseUrl: params.overrideSupabaseUrl,
+      overrideSupabaseKey: params.overrideSupabaseKey,
+    });
+    return await this.auth.resetPasswordWithVerifiedEmail({
+      identifier: params.identifier,
+      verifiedEmail,
+      newPassword: params.newPassword,
+    });
+  }
+
+  /**
+   * Recovers a forgotten password after clicking a Supabase Magic Link redirect (`#access_token=...`).
+   */
+  public async recoverPasswordViaSupabaseMagicLink(params: {
+    identifier: string;
+    accessToken: string;
+    newPassword: string;
+    overrideSupabaseUrl?: string;
+    overrideSupabaseKey?: string;
+  }): Promise<{ username: string; email: string }> {
+    const { verifiedEmail } = await this.verifyEmailMagicLinkToken({
+      accessToken: params.accessToken,
+      overrideSupabaseUrl: params.overrideSupabaseUrl,
+      overrideSupabaseKey: params.overrideSupabaseKey,
+    });
+    return await this.auth.resetPasswordWithVerifiedEmail({
+      identifier: params.identifier || verifiedEmail,
+      verifiedEmail,
+      newPassword: params.newPassword,
     });
   }
 

@@ -27,10 +27,10 @@ describe('Phase 1-2 Foundation: Storage, Migrations, Auth, RBAC & Multi-Business
     expect(ALL_TABLE_NAMES.length).toBe(51);
 
     const version = await storage.getCurrentSchemaVersion();
-    expect(version).toBe(2);
+    expect(version).toBe(3);
 
     const migrations = await storage.getAll('schema_migrations');
-    expect(migrations.map((m) => m.version).sort()).toEqual([1, 2]);
+    expect(migrations.map((m) => m.version).sort()).toEqual([1, 2, 3]);
     await storage.close();
   });
 

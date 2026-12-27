@@ -141,5 +141,24 @@ export class TaskFlowDexieDatabase extends Dexie {
         'id, business_id, rule_id, idempotency_key, status, executed_at, [business_id+idempotency_key]',
       audit_logs: 'id, business_id, module, entity_type, entity_id, created_at, [business_id+created_at]',
     });
+
+    // Version 3: Email verification & TOTP 2FA (2FAS Auth / standard authenticator) defaults
+    this.version(3)
+      .stores({
+        users: 'id, &username, email, is_active, deleted_at, totp_enabled',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('users')
+          .toCollection()
+          .modify((u: Record<string, unknown>) => {
+            if (u.email_verified_at === undefined) u.email_verified_at = null;
+            if (u.totp_enabled === undefined) u.totp_enabled = false;
+            if (u.totp_secret === undefined) u.totp_secret = null;
+            if (u.totp_provider_label === undefined) u.totp_provider_label = null;
+            if (u.totp_recovery_hashes === undefined) u.totp_recovery_hashes = [];
+            if (u.totp_enrolled_at === undefined) u.totp_enrolled_at = null;
+          }),
+      );
   }
 }

@@ -6,6 +6,7 @@ import {
   FolderKanban,
   Package,
   Plus,
+  ShieldAlert,
   ShoppingBag,
   TrendingUp,
   Wallet,
@@ -25,6 +26,7 @@ import type {
   DashboardPeriodPreset,
   DashboardSnapshot,
 } from '@/application/services/analytics.service';
+import type { AccountSecurityStatus } from '@/application/services/auth.service';
 import type { BusinessMember, Project } from '@/domain/entities/types';
 import {
   EmptyState,
@@ -48,8 +50,10 @@ import { useAppStore } from '@/presentation/store/app-store';
 
 export const DashboardPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
+  const session = useAppStore((s) => s.session);
   const getAuthContext = useAppStore((s) => s.getAuthContext);
   const setRoute = useAppStore((s) => s.setRoute);
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab);
   const dataRevision = useAppStore((s) => s.dataRevision);
   const activeBusiness = useAppStore((s) => s.activeBusiness);
 
@@ -60,6 +64,8 @@ export const DashboardPage: React.FC = () => {
   const [snapshot, setSnapshot] = React.useState<DashboardSnapshot | null>(null);
   const [projects, setProjects] = React.useState<Project[]>([]);
   const [members, setMembers] = React.useState<BusinessMember[]>([]);
+  const [securityStatus, setSecurityStatus] = React.useState<AccountSecurityStatus | null>(null);
+  const [dismissedSecBanner, setDismissedSecBanner] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -69,14 +75,16 @@ export const DashboardPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [snap, projs, mems] = await Promise.all([
+      const [snap, projs, mems, sec] = await Promise.all([
         container.analytics.getDashboardSnapshot(ctx, { period, projectId, memberId }),
         container.projects.listProjects(ctx),
         container.team.listMembers(ctx),
+        container.auth.getAccountSecurityStatus(ctx.userId).catch(() => null),
       ]);
       setSnapshot(snap);
       setProjects(projs);
       setMembers(mems);
+      setSecurityStatus(sec);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat dashboard.');
     } finally {
@@ -109,6 +117,47 @@ export const DashboardPage: React.FC = () => {
           </>
         }
       />
+
+      {session?.role === 'owner' &&
+        securityStatus?.needsSecurityAttention &&
+        !dismissedSecBanner && (
+          <div
+            data-testid="dashboard-security-banner"
+            className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-950/30 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  {!securityStatus.email
+                    ? 'Lengkapi Email Pemilik & 2FAS Auth (Authenticator)'
+                    : 'Rekomendasi Keamanan: Aktifkan 2FAS Auth (Authenticator TOTP)'}
+                </p>
+                <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                  {!securityStatus.email
+                    ? 'Usaha ini dibuat sebelum kewajiban email. Tambahkan email & 2FAS Auth agar password dapat dipulihkan sewaktu-waktu.'
+                    : 'Hubungkan 2FAS Auth (bebas ekosistem Google) atau aplikasi TOTP lainnya agar akun usaha lebih aman dan bisa pulih 100% offline.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                variant="accent"
+                onClick={() => openSettingsTab('security')}
+              >
+                Atur Email &amp; 2FA
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setDismissedSecBanner(true)}
+              >
+                Nanti
+              </Button>
+            </div>
+          </div>
+        )}
 
       {/* Filter Bar */}
       <Card>

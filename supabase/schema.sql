@@ -44,10 +44,16 @@ CREATE TABLE IF NOT EXISTS public.taskflow_sync_members (
   job_title TEXT NOT NULL DEFAULT '',
   role_code TEXT NOT NULL CHECK (role_code IN ('owner', 'administrator', 'supervisor', 'staff', 'viewer')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  email_verified_at TIMESTAMPTZ,
+  totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (business_id, member_id)
 );
+
+-- Idempotent column upgrades for existing Supabase projects
+ALTER TABLE public.taskflow_sync_members ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+ALTER TABLE public.taskflow_sync_members ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_tf_sync_members_user
   ON public.taskflow_sync_members (business_id, user_id);

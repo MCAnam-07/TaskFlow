@@ -11,6 +11,20 @@ export interface CloudSyncTransport {
     rpcName: string,
     params?: Record<string, unknown>,
   ): Promise<TResult>;
+  sendEmailOtp?(
+    config: SupabaseEndpointConfig,
+    email: string,
+    redirectTo?: string,
+  ): Promise<void>;
+  verifyEmailOtp?(
+    config: SupabaseEndpointConfig,
+    email: string,
+    token: string,
+  ): Promise<{ email: string; accessToken?: string }>;
+  verifyAccessTokenEmail?(
+    config: SupabaseEndpointConfig,
+    accessToken: string,
+  ): Promise<{ email: string }>;
 }
 
 /**
@@ -73,11 +87,22 @@ export function validateSupabaseEndpointConfig(
   return { supabaseUrl: cleanUrl, supabaseKey: cleanKey };
 }
 
+function buildPublicHeaders(validated: SupabaseEndpointConfig): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: validated.supabaseKey,
+  };
+  if (validated.supabaseKey.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${validated.supabaseKey}`;
+  }
+  return headers;
+}
+
 /**
- * Zero-dependency PostgREST RPC client for Supabase.
+ * Zero-dependency PostgREST RPC & Auth Email OTP client for Supabase.
  * - Sends `apikey` header for ALL key types (modern `sb_publishable_*` and legacy JWT `eyJ*`).
- * - Sends `Authorization: Bearer` ONLY for legacy JWT anon keys (per Supabase Dec 2026 API Key spec).
- * - Never calls `GET /rest/v1/` root (which requires secret keys); uses explicit RPC endpoints only.
+ * - Sends `Authorization: Bearer` ONLY for legacy JWT anon keys (or user session access tokens).
+ * - Never calls `GET /rest/v1/` root (which requires secret keys); uses explicit RPC & Auth endpoints only.
  */
 export class SupabaseRpcTransport implements CloudSyncTransport {
   public async callRpc<TResult>(
@@ -88,19 +113,11 @@ export class SupabaseRpcTransport implements CloudSyncTransport {
     const validated = validateSupabaseEndpointConfig(config.supabaseUrl, config.supabaseKey);
     const endpoint = `${validated.supabaseUrl}/rest/v1/rpc/${encodeURIComponent(rpcName)}`;
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      apikey: validated.supabaseKey,
-    };
-    if (validated.supabaseKey.startsWith('eyJ')) {
-      headers.Authorization = `Bearer ${validated.supabaseKey}`;
-    }
-
     let response: Response;
     try {
       response = await fetch(endpoint, {
         method: 'POST',
-        headers,
+        headers: buildPublicHeaders(validated),
         body: JSON.stringify(params),
       });
     } catch {
@@ -143,5 +160,146 @@ export class SupabaseRpcTransport implements CloudSyncTransport {
     }
 
     return parsed as TResult;
+  }
+
+  /**
+   * Sends a real verification email (6-digit OTP & Magic Link) using Supabase Auth built-in mailer (Free Tier \$0).
+   */
+  public async sendEmailOtp(
+    config: SupabaseEndpointConfig,
+    email: string,
+    redirectTo?: string,
+  ): Promise<void> {
+    const validated = validateSupabaseEndpointConfig(config.supabaseUrl, config.supabaseKey);
+    const cleanEmail = email.trim().toLowerCase();
+    const endpoint = `${validated.supabaseUrl}/auth/v1/otp`;
+
+    const body: Record<string, unknown> = {
+      email: cleanEmail,
+      create_user: true,
+    };
+    if (redirectTo) {
+      body.options = { email_redirect_to: redirectTo };
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildPublicHeaders(validated),
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error(
+        'Gagal menghubungi server email Supabase. Pastikan koneksi internet aktif, atau gunakan 2FAS Auth (TOTP) yang bekerja 100% offline.',
+      );
+    }
+
+    if (!response.ok) {
+      let msg = '';
+      try {
+        const err = (await response.json()) as { msg?: string; message?: string; error_description?: string };
+        msg = err.msg || err.message || err.error_description || '';
+      } catch {
+        // Ignore parse failure
+      }
+      if (response.status === 429 || /rate limit/i.test(msg)) {
+        throw new Error(
+          'Batas kirim email sementara Supabase tercapai. Tunggu beberapa menit atau gunakan kode 6 digit 2FAS Auth yang aktif offline.',
+        );
+      }
+      throw new Error(
+        msg || `Gagal mengirim email verifikasi Supabase (HTTP ${response.status}). Pastikan Auth Email aktif di dashboard Supabase.`,
+      );
+    }
+  }
+
+  /**
+   * Verifies a 6-digit / 8-digit Email OTP code via Supabase Auth `/auth/v1/verify`.
+   */
+  public async verifyEmailOtp(
+    config: SupabaseEndpointConfig,
+    email: string,
+    token: string,
+  ): Promise<{ email: string; accessToken?: string }> {
+    const validated = validateSupabaseEndpointConfig(config.supabaseUrl, config.supabaseKey);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = token.trim().replace(/\s+/g, '');
+    if (!cleanToken || cleanToken.length < 6) {
+      throw new ValidationError('Masukkan kode OTP verifikasi dari email Anda.');
+    }
+
+    const endpoint = `${validated.supabaseUrl}/auth/v1/verify`;
+    const candidateTypes: Array<'email' | 'magiclink' | 'signup'> = ['email', 'magiclink', 'signup'];
+    let lastError = 'Kode OTP email tidak valid atau sudah kedaluwarsa.';
+
+    for (const otpType of candidateTypes) {
+      let response: Response;
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: buildPublicHeaders(validated),
+          body: JSON.stringify({
+            email: cleanEmail,
+            token: cleanToken,
+            type: otpType,
+          }),
+        });
+      } catch {
+        throw new Error('Gagal menghubungi server Supabase untuk memverifikasi kode email.');
+      }
+
+      if (response.ok) {
+        const data = (await response.json()) as {
+          access_token?: string;
+          user?: { email?: string };
+        };
+        const verifiedEmail = (data.user?.email ?? cleanEmail).trim().toLowerCase();
+        return { email: verifiedEmail, accessToken: data.access_token };
+      }
+
+      try {
+        const err = (await response.json()) as { msg?: string; message?: string; error_description?: string };
+        lastError = err.msg || err.message || err.error_description || lastError;
+      } catch {
+        // Ignore parse error
+      }
+    }
+
+    throw new Error(`Verifikasi OTP email gagal: ${lastError}`);
+  }
+
+  /**
+   * Confirms ownership of an email when user clicked Supabase's Magic Link redirect (`#access_token=...`).
+   */
+  public async verifyAccessTokenEmail(
+    config: SupabaseEndpointConfig,
+    accessToken: string,
+  ): Promise<{ email: string }> {
+    const validated = validateSupabaseEndpointConfig(config.supabaseUrl, config.supabaseKey);
+    const endpoint = `${validated.supabaseUrl}/auth/v1/user`;
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          apikey: validated.supabaseKey,
+          Authorization: `Bearer ${accessToken.trim()}`,
+        },
+      });
+    } catch {
+      throw new Error('Gagal memverifikasi tautan email Supabase.');
+    }
+
+    if (!response.ok) {
+      throw new Error('Tautan verifikasi email tidak valid atau sudah kedaluwarsa.');
+    }
+
+    const userData = (await response.json()) as { email?: string };
+    if (!userData.email) {
+      throw new Error('Data email tidak ditemukan pada sesi verifikasi Supabase.');
+    }
+    return { email: userData.email.trim().toLowerCase() };
   }
 }

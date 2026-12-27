@@ -32,7 +32,13 @@ export const registerSchema = z.object({
     .min(3, 'Username minimal 3 karakter')
     .max(40)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Username hanya boleh huruf, angka, titik, garis bawah, atau strip'),
-  email: z.string().trim().email('Format email tidak valid').or(z.literal('')),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Email pemilik wajib diisi untuk keamanan & pemulihan akun')
+    .email('Format email tidak valid')
+    .max(160)
+    .transform((v) => v.toLowerCase()),
   phone: z.string().trim().max(30).default(''),
   password: z.string().min(6, 'Password minimal 6 karakter').max(128),
   businessName: z.string().trim().min(2, 'Nama usaha minimal 2 karakter').max(120),
@@ -41,9 +47,25 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  username: z.string().trim().min(1, 'Username wajib diisi'),
+  username: z.string().trim().min(1, 'Email atau username wajib diisi'),
   password: z.string().min(1, 'Password wajib diisi'),
+  totpCode: z.string().trim().optional(),
+  recoveryCode: z.string().trim().optional(),
 });
+
+export const updateEmailSchema = z
+  .string()
+  .trim()
+  .min(1, 'Alamat email wajib diisi')
+  .email('Format email tidak valid')
+  .max(160)
+  .transform((v) => v.toLowerCase());
+
+export const totpCodeSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/[\s-]+/g, ''))
+  .refine((v) => /^\d{6}$/.test(v), 'Kode autentikator harus berupa 6 angka');
 
 export const pinSchema = z
   .string()

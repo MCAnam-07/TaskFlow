@@ -964,6 +964,16 @@ export const SQLITE_MIGRATION_V2_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_audit_logs_business_created ON audit_logs(business_id, created_at);',
 ];
 
+export const SQLITE_MIGRATION_V3_STATEMENTS: readonly string[] = [
+  'ALTER TABLE users ADD COLUMN email_verified_at TEXT;',
+  'ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;',
+  'ALTER TABLE users ADD COLUMN totp_secret TEXT;',
+  'ALTER TABLE users ADD COLUMN totp_provider_label TEXT;',
+  "ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT NOT NULL DEFAULT '[]';",
+  'ALTER TABLE users ADD COLUMN totp_enrolled_at TEXT;',
+  'CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);',
+];
+
 /**
  * Columns stored as JSON arrays in SQLite TEXT columns.
  */
@@ -973,6 +983,7 @@ export const SQLITE_JSON_COLUMNS: ReadonlySet<string> = new Set([
   'label_ids',
   'tags',
   'tables_included',
+  'totp_recovery_hashes',
 ]);
 
 /**
@@ -983,6 +994,7 @@ export const SQLITE_BOOLEAN_COLUMNS: ReadonlySet<string> = new Set([
   'auto_backup_enabled',
   'low_stock_alert_enabled',
   'pin_enabled',
+  'totp_enabled',
   'is_system',
   'is_completed',
   'is_default',

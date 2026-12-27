@@ -54,3 +54,19 @@ Panduan ini menjelaskan cara menghubungkan **TaskFlow UMKM** ke **Supabase (Free
    - **Staff:** Dapat mengerjakan tugas, checklist, catatan, pelanggan, pesanan penjualan, dan pergerakan stok, tetapi diblokir mengubah pengaturan usaha, anggota, keuangan, dan lisensi.
    - **Supervisor:** Mengelola operasional penuh (tugas, proyek, SOP, stok, penjualan, pembelian, keuangan) tanpa akses mengubah profil usaha atau anggota.
    - **Owner:** Kendali penuh atas seluruh data, perubahan role jarak jauh, serta tombol **Cabut Akses (Revoke)** di **Pengaturan → Sinkronisasi Online → Perangkat Tim Terhubung** yang langsung memutus perangkat staf secara jarak jauh.
+
+---
+
+## 5. Keamanan Akun: Email Wajib, Verifikasi Email Supabase & 2FAS Auth (TOTP)
+
+1. **Email Pemilik Wajib:** Setiap pembuatan usaha baru oleh Owner mewajibkan alamat email aktif yang juga dapat dipakai untuk login (`Email atau Username`) serta pemulihan akun jika lupa password.
+2. **2FAS Auth / Authenticator TOTP (Direkomendasikan — 100% Offline & Bebas Ekosistem Google):**
+   - Buka **Pengaturan → Keamanan, Email & 2FA** → pilih **2FAS Auth** (atau Aegis, Ente Auth, Bitwarden, Google Authenticator) → klik **Siapkan 2FAS Auth / Authenticator**.
+   - Pindai **QR Code** (dihasilkan 100% lokal di perangkat tanpa dikirim ke server mana pun) atau salin kunci manual Base32, masukkan kode 6 digit untuk aktivasi, dan simpan **8 Kode Pemulihan Darurat**.
+   - Jika lupa password, kode 6 digit dari **2FAS Auth** atau kode pemulihan dapat langsung mereset password baik saat **offline maupun online**.
+3. **Verifikasi Email OTP / Magic Link (Online via Supabase Auth Gratis):**
+   - Di Dashboard Supabase, buka **Authentication → URL Configuration**:
+     - Isi **Site URL** dengan URL Vercel Anda (mis. `https://taskflow-umkm.vercel.app`) dan tambahkan juga ke **Redirect URLs**.
+   - *(Opsional agar inbox menampilkan kode OTP 6 digit langsung selain tautan Magic Link)*: buka **Authentication → Email Templates → Magic Link**, tambahkan baris `<p>Kode OTP verifikasi Anda: <strong>{{ .Token }}</strong></p>` lalu simpan.
+   - Akun lama yang sebelumnya dibuat tanpa email dapat menambahkan email kapan saja melalui **Pengaturan → Keamanan, Email & 2FA**, atau memulihkan akun melalui **Lupa Password / Kendala Masuk?** memakai 2FAS Auth, Verifikasi Email, maupun PIN Lokal (khusus akun lama).
+

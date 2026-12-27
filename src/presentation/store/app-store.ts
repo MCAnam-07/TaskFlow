@@ -20,6 +20,8 @@ export interface CloudSyncUiState {
   lastError: string | null;
 }
 
+export type SettingsTabId = 'business' | 'sync' | 'security' | 'backup' | 'license' | 'audit';
+
 interface AppStoreState {
   container: AppContainer | null;
   initialized: boolean;
@@ -30,6 +32,7 @@ interface AppStoreState {
   userBusinesses: Business[];
   businessSettings: BusinessSettings | null;
   activeRoute: NavRouteKey;
+  preferredSettingsTab: SettingsTabId | null;
   theme: 'light' | 'dark';
   isOnline: boolean;
   dataRevision: number;
@@ -41,6 +44,8 @@ interface AppStoreState {
   refreshCloudSyncStatus: () => Promise<void>;
   triggerCloudSync: (silent?: boolean) => Promise<void>;
   setRoute: (route: NavRouteKey) => void;
+  openSettingsTab: (tab: SettingsTabId) => void;
+  consumePreferredSettingsTab: () => void;
   toggleTheme: () => void;
   setTheme: (theme: 'light' | 'dark') => void;
   setOnline: (online: boolean) => void;
@@ -101,6 +106,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   userBusinesses: [],
   businessSettings: null,
   activeRoute: 'dashboard',
+  preferredSettingsTab: null,
   theme: 'light',
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   dataRevision: 0,
@@ -287,6 +293,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setRoute: (route) => set({ activeRoute: route }),
+  openSettingsTab: (tab) => set({ activeRoute: 'settings', preferredSettingsTab: tab }),
+  consumePreferredSettingsTab: () => set({ preferredSettingsTab: null }),
 
   setTheme: (theme) => {
     applyThemeClass(theme);

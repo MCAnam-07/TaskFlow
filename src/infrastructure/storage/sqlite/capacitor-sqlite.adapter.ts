@@ -13,6 +13,7 @@ import {
   SQLITE_JSON_COLUMNS,
   SQLITE_MIGRATION_V1_STATEMENTS,
   SQLITE_MIGRATION_V2_STATEMENTS,
+  SQLITE_MIGRATION_V3_STATEMENTS,
 } from './sqlite-schema';
 
 const ALLOWED_TABLES = new Set<string>(ALL_TABLE_NAMES);
@@ -133,6 +134,7 @@ export class CapacitorSqliteStorageAdapter implements StorageAdapter {
     const migrationScripts: Record<number, readonly string[]> = {
       1: SQLITE_MIGRATION_V1_STATEMENTS,
       2: SQLITE_MIGRATION_V2_STATEMENTS,
+      3: SQLITE_MIGRATION_V3_STATEMENTS,
     };
 
     for (const mig of SCHEMA_MIGRATIONS) {

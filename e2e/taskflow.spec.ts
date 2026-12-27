@@ -7,9 +7,10 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
   }) => {
     await page.goto('/');
 
-    // 1. Register local UMKM owner
+    // 1. Register local UMKM owner (Email Pemilik is now mandatory)
     await expect(page.getByText('TaskFlow UMKM').first()).toBeVisible();
     await page.getByLabel('Nama Pemilik *').fill('Andi Makassar');
+    await page.getByLabel('Email Pemilik *').fill('andi.e2e@kopilosari.id');
     await page.getByLabel('Username *').fill('andi.e2e');
     await page.getByLabel('Password Lokal (min. 6 karakter) *').fill('Rahasia123!');
     await page.getByLabel('Nama Usaha *').fill('Warung Kopi Losari');
@@ -67,7 +68,7 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
     await expect(page.getByText('Restock Susu UHT 2 Karton')).toBeVisible();
     await expect(page.getByText('Tugas Dibuat Saat Offline')).toBeVisible();
 
-    // 5. Desktop check: visit Automation, Reports, and Settings (Backup & License tabs)
+    // 5. Desktop check: visit Automation, Reports, and Settings (Sync, Security/2FAS Auth, Backup & License tabs)
     if (!isMobile) {
       await page.getByTestId('nav-automation').click();
       await expect(page.getByRole('heading', { name: /Automation Center/i })).toBeVisible();
@@ -80,6 +81,14 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await page.getByTestId('settings-tab-sync').click();
       await expect(page.getByTestId('input-supabase-url')).toBeVisible();
       await expect(page.getByTestId('btn-enable-workspace-sync')).toBeVisible();
+
+      // Verify Security tab: Email + offline 2FAS Auth / TOTP QR code generation
+      await page.getByTestId('settings-tab-security').click();
+      await expect(page.getByTestId('input-account-email')).toHaveValue('andi.e2e@kopilosari.id');
+      await page.getByTestId('btn-begin-totp').click();
+      await expect(page.getByTestId('totp-qr-image')).toBeVisible();
+      await expect(page.getByTestId('totp-manual-secret')).toBeVisible();
+
       await page.getByTestId('settings-tab-backup').click();
       await expect(page.getByText('Enkripsi AES-256-GCM (Direkomendasikan)')).toBeVisible();
       await page.getByTestId('settings-tab-license').click();
@@ -113,6 +122,7 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       const p = await ctx.newPage();
       await p.goto('/');
       await p.getByLabel('Nama Pemilik *').fill('Pemilik ' + username);
+      await p.getByLabel('Email Pemilik *').fill(`${username}@umkm.id`);
       await p.getByLabel('Username *').fill(username);
       await p.getByLabel('Password Lokal (min. 6 karakter) *').fill('Rahasia123!');
       await p.getByLabel('Nama Usaha *').fill(businessName);

@@ -1,35 +1,58 @@
-import { CheckCircle2, Cloud, Lock, ShieldCheck, Users, WifiOff } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Cloud,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  Smartphone,
+  Users,
+  WifiOff,
+} from 'lucide-react';
 import * as React from 'react';
+import type { AccountRecoveryLookup } from '@/application/services/auth.service';
 import { decodeTeamInviteToken } from '@/application/services/cloud-sync.service';
 import { BUSINESS_CATEGORIES, INDONESIA_TIMEZONES } from '@/domain/constants/templates';
 import type { BusinessCategory } from '@/domain/entities/types';
+import { DomainError } from '@/domain/errors/domain-errors';
 import { ROLE_LABELS } from '@/domain/permissions/rbac';
 import { Badge, Button, Card, CardContent, Input, Label, Select } from '@/presentation/components/ui/primitives';
 import { useAppStore } from '@/presentation/store/app-store';
+
+type AuthMode = 'login' | 'register' | 'join' | 'recover';
 
 export const AuthPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
   const hasUsers = useAppStore((s) => s.hasUsers);
   const refreshWorkspace = useAppStore((s) => s.refreshWorkspace);
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab);
   const notify = useAppStore((s) => s.notify);
 
-  const [mode, setMode] = React.useState<'login' | 'register' | 'join'>(hasUsers ? 'login' : 'register');
+  const [mode, setMode] = React.useState<AuthMode>(hasUsers ? 'login' : 'register');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
 
-  // Login fields
+  // Login fields (supports Email OR Username + optional 2FA step)
   const [loginUsername, setLoginUsername] = React.useState('');
   const [loginPassword, setLoginPassword] = React.useState('');
+  const [loginRequires2fa, setLoginRequires2fa] = React.useState(false);
+  const [login2faProvider, setLogin2faProvider] = React.useState('2FAS Auth / Authenticator');
+  const [loginTotpCode, setLoginTotpCode] = React.useState('');
+  const [loginUseRecoveryCode, setLoginUseRecoveryCode] = React.useState(false);
 
-  // Register fields
+  // Register fields (Email is MANDATORY for Owner)
   const [fullName, setFullName] = React.useState('');
   const [username, setUsername] = React.useState('');
+  const [usernameTouched, setUsernameTouched] = React.useState(false);
   const [email, setEmail] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [businessName, setBusinessName] = React.useState('');
   const [businessCategory, setBusinessCategory] = React.useState<BusinessCategory>('kuliner');
   const [timezone, setTimezone] = React.useState('Asia/Makassar');
+  const [setup2faAfterRegister, setSetup2faAfterRegister] = React.useState(false);
 
   // Online Join Team fields (Supabase multi-device)
   const [joinCode, setJoinCode] = React.useState('');
@@ -39,7 +62,23 @@ export const AuthPage: React.FC = () => {
   const [joinSupaUrl, setJoinSupaUrl] = React.useState('');
   const [joinSupaKey, setJoinSupaKey] = React.useState('');
 
-  // Detect ?join=TFJOIN:... link automatically on open
+  // Account Recovery fields (2FAS Auth / Email OTP / Magic Link / Legacy PIN)
+  const [recIdentifier, setRecIdentifier] = React.useState('');
+  const [recLookup, setRecLookup] = React.useState<AccountRecoveryLookup | null>(null);
+  const [recTotpCode, setRecTotpCode] = React.useState('');
+  const [recNewPassTotp, setRecNewPassTotp] = React.useState('');
+  const [recOtpSent, setRecOtpSent] = React.useState(false);
+  const [recEmailOtp, setRecEmailOtp] = React.useState('');
+  const [recNewPassEmail, setRecNewPassEmail] = React.useState('');
+  const [recSupaUrl, setRecSupaUrl] = React.useState('');
+  const [recSupaKey, setRecSupaKey] = React.useState('');
+  const [recMagicAccessToken, setRecMagicAccessToken] = React.useState<string | null>(null);
+  const [recMagicVerifiedEmail, setRecMagicVerifiedEmail] = React.useState<string | null>(null);
+  const [recLegacyPin, setRecLegacyPin] = React.useState('');
+  const [recLegacyEmail, setRecLegacyEmail] = React.useState('');
+  const [recNewPassPin, setRecNewPassPin] = React.useState('');
+
+  // Detect ?join=TFJOIN:... link OR Supabase Magic Link #access_token=... on load
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -52,7 +91,6 @@ export const AuthPage: React.FC = () => {
         if (decoded.username) setJoinUsername(decoded.username);
       }
       setMode('join');
-      // Clean sensitive invite param from URL bar
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('join');
@@ -60,27 +98,79 @@ export const AuthPage: React.FC = () => {
       } catch {
         // Ignore history restrictions
       }
-    } else {
-      setMode(hasUsers ? 'login' : 'register');
+      return;
     }
-  }, [hasUsers]);
+
+    const hash = window.location.hash;
+    if (hash && hash.includes('access_token=') && container) {
+      const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+      const token = hashParams.get('access_token');
+      if (token) {
+        setRecMagicAccessToken(token);
+        setMode('recover');
+        try {
+          window.history.replaceState({}, '', window.location.pathname + window.location.search);
+        } catch {
+          // Ignore
+        }
+        void (async () => {
+          try {
+            const res = await container.cloudSync.verifyEmailMagicLinkToken({ accessToken: token });
+            setRecMagicVerifiedEmail(res.verifiedEmail);
+            setRecIdentifier(res.verifiedEmail);
+            setInfoMsg(
+              `Email ${res.verifiedEmail} berhasil dikonfirmasi lewat tautan Supabase! Silakan buat password baru di bawah.`,
+            );
+          } catch (err) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : 'Tautan verifikasi email sudah kedaluwarsa. Silakan kirim ulang kode OTP.',
+            );
+          }
+        })();
+        return;
+      }
+    }
+
+    setMode((prev) => (prev === 'recover' || prev === 'join' ? prev : hasUsers ? 'login' : 'register'));
+  }, [hasUsers, container]);
 
   const joinPreview = React.useMemo(
     () => (joinCode.trim() ? decodeTeamInviteToken(joinCode) : null),
     [joinCode],
   );
 
+  const suggestUsernameFromEmail = (rawEmail: string): string => {
+    const prefix = rawEmail.split('@')[0]?.toLowerCase().replace(/[^a-z0-9._-]/g, '') ?? '';
+    return prefix.length >= 3 ? prefix.slice(0, 32) : '';
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!container) return;
     setError(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
-      await container.auth.login({ username: loginUsername, password: loginPassword });
+      await container.auth.login({
+        username: loginUsername,
+        password: loginPassword,
+        totpCode: loginRequires2fa && !loginUseRecoveryCode ? loginTotpCode : undefined,
+        recoveryCode: loginRequires2fa && loginUseRecoveryCode ? loginTotpCode : undefined,
+      });
       await refreshWorkspace();
       notify({ type: 'success', title: 'Berhasil masuk', description: 'Selamat bekerja di TaskFlow UMKM.' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal masuk.');
+      if (err instanceof DomainError && err.details?.requires2fa) {
+        setLoginRequires2fa(true);
+        if (typeof err.details.providerLabel === 'string') {
+          setLogin2faProvider(err.details.providerLabel);
+        }
+        setError(err.message);
+      } else {
+        setError(err instanceof Error ? err.message : 'Gagal masuk.');
+      }
     } finally {
       setLoading(false);
     }
@@ -90,6 +180,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     if (!container) return;
     setError(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
       await container.auth.registerOwnerAndBusiness({
@@ -103,11 +194,20 @@ export const AuthPage: React.FC = () => {
         timezone,
       });
       await refreshWorkspace();
-      notify({
-        type: 'success',
-        title: 'Usaha berhasil disiapkan!',
-        description: '7 template SOP & 7 template otomatisasi siap digunakan secara offline.',
-      });
+      if (setup2faAfterRegister) {
+        openSettingsTab('security');
+        notify({
+          type: 'success',
+          title: 'Usaha berhasil dibuat — Lanjutkan Pasang 2FAS Auth',
+          description: 'Pindai QR Code di bawah menggunakan aplikasi 2FAS Auth / Authenticator Anda.',
+        });
+      } else {
+        notify({
+          type: 'success',
+          title: 'Usaha berhasil disiapkan!',
+          description: 'Email pemilik tersimpan. 7 template SOP & 7 otomatisasi siap digunakan offline.',
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membuat akun usaha.');
     } finally {
@@ -119,6 +219,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     if (!container) return;
     setError(null);
+    setInfoMsg(null);
     setLoading(true);
     try {
       const res = await container.cloudSync.joinTeamWithInvite({
@@ -142,6 +243,164 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handleLookupRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!container) return;
+    setError(null);
+    setInfoMsg(null);
+    setLoading(true);
+    try {
+      const res = await container.auth.lookupAccountForRecovery(recIdentifier);
+      setRecLookup(res);
+      setRecOtpSent(false);
+      if (!res.found) {
+        setError(
+          'Akun dengan email atau username tersebut tidak ditemukan di perangkat ini. Pastikan Anda mengetik email/username yang tepat.',
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memeriksa akun.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecoverWithTotp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!container) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await container.auth.resetPasswordWithTotp({
+        identifier: recIdentifier,
+        codeOrRecovery: recTotpCode,
+        newPassword: recNewPassTotp,
+      });
+      setLoginUsername(res.email || res.username);
+      setLoginPassword('');
+      setLoginRequires2fa(false);
+      setLoginTotpCode('');
+      setRecTotpCode('');
+      setRecNewPassTotp('');
+      setMode('login');
+      setInfoMsg(
+        `Password berhasil diatur ulang menggunakan ${res.method === 'totp' ? '2FAS Auth / Authenticator' : 'kode pemulihan darurat'}. Silakan masuk dengan password baru Anda.`,
+      );
+      notify({ type: 'success', title: 'Password berhasil dipulihkan!' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memulihkan password dengan 2FA.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecoverSendEmailOtp = async () => {
+    if (!container || !recLookup?.emailForOtp) return;
+    setError(null);
+    setInfoMsg(null);
+    setLoading(true);
+    try {
+      await container.cloudSync.sendEmailVerificationOtp(recLookup.emailForOtp, {
+        overrideSupabaseUrl: recSupaUrl.trim() || undefined,
+        overrideSupabaseKey: recSupaKey.trim() || undefined,
+      });
+      setRecOtpSent(true);
+      setInfoMsg(
+        `Email verifikasi telah dikirim ke ${recLookup.maskedEmail}. Masukkan kode OTP dari inbox (atau klik tautan di email).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengirim email verifikasi.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecoverWithEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!container || !recLookup?.emailForOtp) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await container.cloudSync.recoverPasswordViaSupabaseEmailOtp({
+        identifier: recIdentifier,
+        email: recLookup.emailForOtp,
+        otpCode: recEmailOtp,
+        newPassword: recNewPassEmail,
+        overrideSupabaseUrl: recSupaUrl.trim() || undefined,
+        overrideSupabaseKey: recSupaKey.trim() || undefined,
+      });
+      setLoginUsername(res.email || res.username);
+      setLoginPassword('');
+      setLoginRequires2fa(false);
+      setRecEmailOtp('');
+      setRecNewPassEmail('');
+      setMode('login');
+      setInfoMsg('Email terverifikasi & password berhasil diperbarui! Silakan masuk dengan password baru.');
+      notify({ type: 'success', title: 'Password dipulihkan lewat Email!' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verifikasi email gagal.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecoverWithMagicLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!container || !recMagicAccessToken || !recMagicVerifiedEmail) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await container.cloudSync.recoverPasswordViaSupabaseMagicLink({
+        identifier: recMagicVerifiedEmail,
+        accessToken: recMagicAccessToken,
+        newPassword: recNewPassEmail,
+        overrideSupabaseUrl: recSupaUrl.trim() || undefined,
+        overrideSupabaseKey: recSupaKey.trim() || undefined,
+      });
+      setLoginUsername(res.email || res.username);
+      setLoginPassword('');
+      setRecMagicAccessToken(null);
+      setRecMagicVerifiedEmail(null);
+      setRecNewPassEmail('');
+      setMode('login');
+      setInfoMsg('Password berhasil diatur ulang melalui tautan verifikasi email! Silakan masuk.');
+      notify({ type: 'success', title: 'Password berhasil diperbarui!' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengatur ulang password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecoverLegacyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!container) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await container.auth.resetPasswordLegacyWithPin({
+        identifier: recIdentifier,
+        pin: recLegacyPin,
+        email: recLookup?.emailForOtp || recLegacyEmail,
+        newPassword: recNewPassPin,
+      });
+      setLoginUsername(res.email || res.username);
+      setLoginPassword('');
+      setRecLegacyPin('');
+      setRecLegacyEmail('');
+      setRecNewPassPin('');
+      setMode('login');
+      setInfoMsg(
+        `Akun lama berhasil dipulihkan & dikaitkan ke email ${res.email}! Disarankan segera memasang 2FAS Auth di Pengaturan → Keamanan.`,
+      );
+      notify({ type: 'success', title: 'Akun lama berhasil dipulihkan!' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Pemulihan lewat PIN gagal.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F4F6F8] dark:bg-[#0B1927] flex flex-col lg:flex-row">
       {/* Left Brand Panel */}
@@ -153,7 +412,7 @@ export const AuthPage: React.FC = () => {
             </div>
             <div>
               <h1 className="text-xl font-bold tracking-tight">TaskFlow UMKM</h1>
-              <p className="text-xs text-[#DFF5EF]/80">Integrated Business Productivity & Automation</p>
+              <p className="text-xs text-[#DFF5EF]/80">Integrated Business Productivity &amp; Automation</p>
             </div>
           </div>
 
@@ -162,7 +421,9 @@ export const AuthPage: React.FC = () => {
           </h2>
           <p className="text-sm text-slate-300 leading-relaxed max-w-md mb-8">
             Kelola tugas harian, proyek tim, jadwal, SOP, otomatisasi lokal, penjualan, stok,
-            pembelian, dan ringkasan kas — berjalan <strong>offline-first</strong> sekaligus mendukung <strong>sinkronisasi tim online multi-perangkat (Supabase)</strong> di bawah kendali penuh Owner.
+            pembelian, dan ringkasan kas — berjalan <strong>offline-first</strong> sekaligus mendukung{' '}
+            <strong>sinkronisasi tim online (Supabase)</strong>, <strong>verifikasi email</strong>, dan{' '}
+            <strong>2FAS Auth / Authenticator TOTP</strong>.
           </p>
 
           <div className="space-y-3.5 text-sm">
@@ -174,24 +435,26 @@ export const AuthPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <ShieldCheck className="h-5 w-5 text-[#20A88A] shrink-0 mt-0.5" />
+              <Smartphone className="h-5 w-5 text-[#20A88A] shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold">Multi-Perangkat RBAC &amp; Kendali Owner</p>
-                <p className="text-xs text-slate-300">Undang staf lewat kode tim sesuai peran (Admin, Supervisor, Staff, Viewer) dengan kendali cabut akses di tangan Owner.</p>
+                <p className="font-semibold">Keamanan Email &amp; 2FAS Auth (Standar Terbuka)</p>
+                <p className="text-xs text-slate-300">
+                  Dukung 2FAS Auth (bebas ekosistem Google), Aegis, Ente Auth, hingga Google Authenticator serta pemulihan verifikasi email.
+                </p>
               </div>
             </div>
             <div className="flex items-start gap-3">
               <CheckCircle2 className="h-5 w-5 text-[#F4B942] shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold">Siap Pakai untuk UMKM Indonesia</p>
-                <p className="text-xs text-slate-300">Mata uang Rupiah, 7 template SOP, 7 template otomatisasi, dan backup terenkripsi AES-256-GCM.</p>
+                <p className="font-semibold">Multi-Perangkat RBAC &amp; Kendali Owner</p>
+                <p className="text-xs text-slate-300">Undang tim sesuai peran, ubah hak akses kapan saja, dan backup terenkripsi AES-256-GCM.</p>
               </div>
             </div>
           </div>
         </div>
 
         <p className="text-xs text-slate-400 mt-8">
-          Seluruh password di-hash secara lokal (PBKDF2-SHA256). Sinkronisasi online bersifat opsional dan berada di proyek Supabase milik Owner.
+          Seluruh password &amp; kode pemulihan di-hash secara lokal (PBKDF2-SHA256). Verifikasi 2FAS Auth bekerja 100% offline.
         </p>
       </div>
 
@@ -199,56 +462,89 @@ export const AuthPage: React.FC = () => {
       <div className="flex-1 flex items-center justify-center p-6 lg:p-12">
         <Card className="w-full max-w-lg shadow-lg">
           <CardContent className="p-6 sm:p-8">
-            <div className="flex rounded-xl bg-muted p-1 mb-6 gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                  mode === 'login'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
+            {mode !== 'recover' ? (
+              <div className="flex rounded-xl bg-muted p-1 mb-6 gap-1">
+                <button
+                  type="button"
+                  data-testid="auth-tab-login"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                    setInfoMsg(null);
+                  }}
+                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Masuk Lokal
+                </button>
+                <button
+                  type="button"
+                  data-testid="auth-tab-register"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                    setInfoMsg(null);
+                  }}
+                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    mode === 'register'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Buat Usaha Baru
+                </button>
+                <button
+                  type="button"
+                  data-testid="auth-tab-join"
+                  onClick={() => {
+                    setMode('join');
+                    setError(null);
+                    setInfoMsg(null);
+                  }}
+                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    mode === 'join'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Gabung Tim
+                </button>
+              </div>
+            ) : (
+              <div className="mb-5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                    setInfoMsg(null);
+                  }}
+                >
+                  <ArrowLeft className="h-4 w-4" /> Kembali ke Halaman Masuk
+                </Button>
+              </div>
+            )}
+
+            {infoMsg && (
+              <div
+                role="status"
+                data-testid="auth-info-banner"
+                className="mb-4 rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/60 dark:bg-[#123d35]/40 p-3 text-xs text-foreground"
               >
-                Masuk Lokal
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                  mode === 'register'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Buat Usaha Baru
-              </button>
-              <button
-                type="button"
-                data-testid="auth-tab-join"
-                onClick={() => {
-                  setMode('join');
-                  setError(null);
-                }}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                  mode === 'join'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Gabung Tim
-              </button>
-            </div>
+                {infoMsg}
+              </div>
+            )}
 
             {error && (
               <div
                 role="alert"
-                className="mb-4 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/50 dark:border-red-900 p-3 text-xs text-red-700 dark:text-red-300 font-medium"
+                data-testid="auth-error-banner"
+                className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
               >
                 {error}
               </div>
@@ -257,40 +553,360 @@ export const AuthPage: React.FC = () => {
             {mode === 'login' ? (
               <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
                 <div>
-                  <h3 className="text-lg font-bold text-foreground">Selamat Datang Kembali</h3>
+                  <h3 className="text-lg font-bold text-foreground">Masuk ke Workspace Usaha</h3>
                   <p className="text-xs text-muted-foreground">
-                    Masuk dengan akun lokal perangkat Anda untuk melanjutkan pekerjaan.
+                    Masuk menggunakan <strong>Email</strong> atau <strong>Username</strong> lokal Anda.
                   </p>
                 </div>
 
                 <div>
-                  <Label htmlFor="login-username">Username</Label>
+                  <Label htmlFor="login-username">Email atau Username *</Label>
                   <Input
                     id="login-username"
+                    data-testid="input-login-identifier"
                     value={loginUsername}
-                    onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="contoh: budi.owner"
-                    required
-                    autoFocus
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="login-password">Password</Label>
-                  <Input
-                    id="login-password"
-                    type="password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Masukkan password lokal"
+                    onChange={(e) => {
+                      setLoginUsername(e.target.value);
+                      setLoginRequires2fa(false);
+                    }}
+                    placeholder="contoh: owner@usaha.id atau budi.owner"
+                    autoComplete="username"
                     required
                   />
                 </div>
 
-                <Button type="submit" className="w-full" size="lg" disabled={loading}>
+                <div>
+                  <Label htmlFor="login-password">Password *</Label>
+                  <Input
+                    id="login-password"
+                    data-testid="input-login-password"
+                    type="password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Masukkan password Anda"
+                    autoComplete="current-password"
+                    required
+                  />
+                </div>
+
+                {loginRequires2fa && (
+                  <div
+                    data-testid="login-2fa-panel"
+                    className="rounded-xl border border-[#20A88A]/50 bg-[#DFF5EF]/40 dark:bg-[#123d35]/40 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        <ShieldCheck className="h-4 w-4 text-[#20A88A]" />
+                        Verifikasi 2FA ({login2faProvider})
+                      </p>
+                      <button
+                        type="button"
+                        data-testid="toggle-login-recovery"
+                        onClick={() => {
+                          setLoginUseRecoveryCode((v) => !v);
+                          setLoginTotpCode('');
+                        }}
+                        className="text-[11px] font-semibold text-[#16324F] dark:text-[#20A88A] underline cursor-pointer"
+                      >
+                        {loginUseRecoveryCode ? 'Pakai kode 6 digit' : 'Pakai kode pemulihan'}
+                      </button>
+                    </div>
+                    <Input
+                      id="login-totp"
+                      data-testid="input-login-totp"
+                      inputMode={loginUseRecoveryCode ? 'text' : 'numeric'}
+                      value={loginTotpCode}
+                      onChange={(e) => setLoginTotpCode(e.target.value)}
+                      placeholder={
+                        loginUseRecoveryCode
+                          ? 'Kode pemulihan (contoh: K7M4-P9QX)'
+                          : 'Masukkan 6 angka dari 2FAS Auth / Authenticator'
+                      }
+                      className="font-mono tracking-wider"
+                      required
+                    />
+                  </div>
+                )}
+
+                <Button type="submit" variant="primary" className="w-full" size="lg" disabled={loading}>
                   <Lock className="h-4 w-4" />
-                  {loading ? 'Memverifikasi...' : 'Masuk ke TaskFlow UMKM'}
+                  {loading
+                    ? 'Memverifikasi...'
+                    : loginRequires2fa
+                      ? 'Verifikasi 2FA & Masuk'
+                      : 'Masuk ke TaskFlow UMKM'}
                 </Button>
+
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <button
+                    type="button"
+                    data-testid="btn-open-recovery"
+                    onClick={() => {
+                      setRecIdentifier(loginUsername);
+                      setRecLookup(null);
+                      setError(null);
+                      setInfoMsg(null);
+                      setMode('recover');
+                    }}
+                    className="font-semibold text-[#16324F] dark:text-[#20A88A] hover:underline cursor-pointer"
+                  >
+                    Lupa Password / Kendala Masuk?
+                  </button>
+                  <span className="text-[11px] text-muted-foreground">
+                    Bisa pulih lewat 2FAS Auth / Email
+                  </span>
+                </div>
               </form>
+            ) : mode === 'recover' ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
+                    <KeyRound className="h-5 w-5 text-[#20A88A]" /> Pemulihan Akun &amp; Reset Password
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Pulihkan akses menggunakan <strong>2FAS Auth / Authenticator (offline &amp; online)</strong>,{' '}
+                    <strong>Verifikasi Email (Supabase)</strong>, atau <strong>PIN Lokal</strong> (khusus akun lama).
+                  </p>
+                </div>
+
+                {/* Magic link verified flow */}
+                {recMagicVerifiedEmail && recMagicAccessToken ? (
+                  <form onSubmit={(e) => void handleRecoverWithMagicLink(e)} className="space-y-3 rounded-xl border border-[#20A88A]/40 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-4">
+                    <p className="text-xs font-bold text-foreground">
+                      Email Terverifikasi: <span className="font-mono">{recMagicVerifiedEmail}</span>
+                    </p>
+                    <div>
+                      <Label htmlFor="rec-magic-newpass">Password Baru (min. 6 karakter) *</Label>
+                      <Input
+                        id="rec-magic-newpass"
+                        type="password"
+                        minLength={6}
+                        value={recNewPassEmail}
+                        onChange={(e) => setRecNewPassEmail(e.target.value)}
+                        placeholder="Buat password baru Anda"
+                        required
+                      />
+                    </div>
+                    <Button type="submit" variant="accent" className="w-full" disabled={loading}>
+                      Simpan Password Baru
+                    </Button>
+                  </form>
+                ) : (
+                  <>
+                    <form onSubmit={(e) => void handleLookupRecovery(e)} className="space-y-2.5">
+                      <Label htmlFor="rec-identifier">Email atau Username Akun Anda *</Label>
+                      <div className="flex gap-2">
+                        <Input
+                          id="rec-identifier"
+                          data-testid="input-recover-identifier"
+                          value={recIdentifier}
+                          onChange={(e) => {
+                            setRecIdentifier(e.target.value);
+                            setRecLookup(null);
+                          }}
+                          placeholder="owner@usaha.id atau username"
+                          required
+                        />
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          data-testid="btn-lookup-recovery"
+                          disabled={loading}
+                        >
+                          Periksa
+                        </Button>
+                      </div>
+                    </form>
+
+                    {recLookup?.found && (
+                      <div className="space-y-3 pt-1">
+                        {/* Method 1: 2FAS Auth / TOTP (Offline & Online) */}
+                        {recLookup.totpEnabled && (
+                          <form
+                            onSubmit={(e) => void handleRecoverWithTotp(e)}
+                            data-testid="recover-totp-card"
+                            className="rounded-xl border border-[#20A88A]/40 bg-[#DFF5EF]/30 dark:bg-[#123d35]/30 p-3.5 space-y-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-bold text-foreground flex items-center gap-1.5">
+                                <Smartphone className="h-4 w-4 text-[#20A88A]" />
+                                Opsi 1: {recLookup.totpProviderLabel || '2FAS Auth / Authenticator'}
+                              </p>
+                              <Badge variant="teal">Offline &amp; Online</Badge>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              Masukkan kode 6 digit dari <strong>{recLookup.totpProviderLabel || '2FAS Auth'}</strong> (atau salah satu dari {recLookup.remainingRecoveryCodes} kode pemulihan 1x pakai).
+                            </p>
+                            <Input
+                              data-testid="input-recover-totp"
+                              value={recTotpCode}
+                              onChange={(e) => setRecTotpCode(e.target.value)}
+                              placeholder="Kode 6 digit 2FA atau Kode Pemulihan (XXXX-XXXX)"
+                              className="font-mono"
+                              required
+                            />
+                            <Input
+                              data-testid="input-recover-newpass-totp"
+                              type="password"
+                              minLength={6}
+                              value={recNewPassTotp}
+                              onChange={(e) => setRecNewPassTotp(e.target.value)}
+                              placeholder="Password baru (min. 6 karakter)"
+                              required
+                            />
+                            <Button
+                              type="submit"
+                              variant="accent"
+                              className="w-full"
+                              data-testid="btn-recover-totp"
+                              disabled={loading}
+                            >
+                              <ShieldCheck className="h-4 w-4" /> Reset Password dengan 2FA
+                            </Button>
+                          </form>
+                        )}
+
+                        {/* Method 2: Supabase Email Verification OTP / Magic Link */}
+                        {recLookup.hasEmail && (
+                          <div
+                            data-testid="recover-email-card"
+                            className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-bold text-foreground flex items-center gap-1.5">
+                                <Mail className="h-4 w-4 text-[#20A88A]" />
+                                {recLookup.totpEnabled ? 'Opsi 2' : 'Opsi 1'}: Verifikasi Email ({recLookup.maskedEmail})
+                              </p>
+                              <Badge variant="blue">Online (Supabase)</Badge>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              Kirim kode OTP / tautan verifikasi ke email terdaftar Anda melalui Supabase Auth.
+                            </p>
+
+                            <details className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-[11px]">
+                              <summary className="cursor-pointer font-semibold text-muted-foreground">
+                                Koneksi Supabase Manual (opsional jika belum tertanam di Vercel)
+                              </summary>
+                              <div className="mt-2 space-y-2">
+                                <Input
+                                  placeholder="https://xxxx.supabase.co"
+                                  value={recSupaUrl}
+                                  onChange={(e) => setRecSupaUrl(e.target.value)}
+                                />
+                                <Input
+                                  placeholder="sb_publishable_... atau Anon Key"
+                                  value={recSupaKey}
+                                  onChange={(e) => setRecSupaKey(e.target.value)}
+                                />
+                              </div>
+                            </details>
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              className="w-full"
+                              data-testid="btn-recover-send-otp"
+                              disabled={loading}
+                              onClick={() => void handleRecoverSendEmailOtp()}
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                              {recOtpSent ? 'Kirim Ulang Kode Verifikasi Email' : 'Kirim Kode Verifikasi ke Email'}
+                            </Button>
+
+                            {recOtpSent && (
+                              <form onSubmit={(e) => void handleRecoverWithEmailOtp(e)} className="space-y-2 pt-1">
+                                <Input
+                                  data-testid="input-recover-email-otp"
+                                  value={recEmailOtp}
+                                  onChange={(e) => setRecEmailOtp(e.target.value)}
+                                  placeholder="Kode OTP dari inbox email"
+                                  className="font-mono"
+                                  required
+                                />
+                                <Input
+                                  data-testid="input-recover-newpass-email"
+                                  type="password"
+                                  minLength={6}
+                                  value={recNewPassEmail}
+                                  onChange={(e) => setRecNewPassEmail(e.target.value)}
+                                  placeholder="Password baru (min. 6 karakter)"
+                                  required
+                                />
+                                <Button
+                                  type="submit"
+                                  variant="accent"
+                                  className="w-full"
+                                  data-testid="btn-recover-email"
+                                  disabled={loading}
+                                >
+                                  Verifikasi Email &amp; Reset Password
+                                </Button>
+                              </form>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Method 3: Legacy pre-update account recovery via Local PIN + bind mandatory Email */}
+                        {!recLookup.totpEnabled && recLookup.pinEnabled && (
+                          <form
+                            onSubmit={(e) => void handleRecoverLegacyPin(e)}
+                            data-testid="recover-legacy-pin-card"
+                            className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/20 p-3.5 space-y-2.5 text-xs"
+                          >
+                            <p className="font-bold text-foreground">
+                              Pemulihan Akun Lama via PIN Lokal + Lengkapi Email
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Karena akun lama ini belum memakai 2FAS Auth, Anda dapat memulihkan password memakai PIN Lokal sekaligus mengaitkan email pemilik.
+                            </p>
+                            <Input
+                              type="password"
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={recLegacyPin}
+                              onChange={(e) => setRecLegacyPin(e.target.value)}
+                              placeholder="PIN Lokal Anda (4–6 angka)"
+                              required
+                            />
+                            {!recLookup.hasEmail && (
+                              <Input
+                                type="email"
+                                value={recLegacyEmail}
+                                onChange={(e) => setRecLegacyEmail(e.target.value)}
+                                placeholder="Tambahkan email pemilik (wajib)"
+                                required
+                              />
+                            )}
+                            <Input
+                              type="password"
+                              minLength={6}
+                              value={recNewPassPin}
+                              onChange={(e) => setRecNewPassPin(e.target.value)}
+                              placeholder="Password baru (min. 6 karakter)"
+                              required
+                            />
+                            <Button type="submit" variant="primary" className="w-full" disabled={loading}>
+                              Pulihkan Akun dengan PIN Lokal
+                            </Button>
+                          </form>
+                        )}
+
+                        {!recLookup.totpEnabled && !recLookup.hasEmail && !recLookup.pinEnabled && (
+                          <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-xs space-y-1">
+                            <p className="font-bold text-amber-900 dark:text-amber-200">
+                              Akun Lama Belum Memiliki Email, 2FAS Auth, maupun PIN
+                            </p>
+                            <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                              Demi keamanan data usaha, password lokal tidak dapat di-reset tanpa bukti kepemilikan. Jika Anda Staf, minta Owner membuat undangan tim baru; jika Anda Owner, masuklah dari perangkat lain yang masih aktif atau pulihkan dari file Backup AES-256-GCM Anda, lalu segera lengkapi Email &amp; 2FAS Auth di menu Pengaturan.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             ) : mode === 'join' ? (
               <form onSubmit={(e) => void handleJoinTeam(e)} className="space-y-3.5">
                 <div>
@@ -409,7 +1025,7 @@ export const AuthPage: React.FC = () => {
                 <div>
                   <h3 className="text-lg font-bold text-foreground">Mulai Workspace UMKM Anda</h3>
                   <p className="text-xs text-muted-foreground">
-                    Buat akun Pemilik (Owner) dan profil usaha pertama langsung di perangkat ini.
+                    Buat akun Pemilik (Owner) dengan <strong>Email aktif</strong> agar mudah dikelola &amp; dipulihkan sewaktu-waktu.
                   </p>
                 </div>
 
@@ -425,12 +1041,21 @@ export const AuthPage: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <Label htmlFor="reg-username">Username *</Label>
+                    <Label htmlFor="reg-email">Email Pemilik *</Label>
                     <Input
-                      id="reg-username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="budi.owner"
+                      id="reg-email"
+                      data-testid="input-reg-email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => {
+                        const nextEmail = e.target.value;
+                        setEmail(nextEmail);
+                        if (!usernameTouched) {
+                          const suggested = suggestUsernameFromEmail(nextEmail);
+                          if (suggested) setUsername(suggested);
+                        }
+                      }}
+                      placeholder="owner@usahaanda.id"
                       required
                     />
                   </div>
@@ -438,13 +1063,16 @@ export const AuthPage: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor="reg-email">Email (Opsional)</Label>
+                    <Label htmlFor="reg-username">Username *</Label>
                     <Input
-                      id="reg-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="owner@usaha.id"
+                      id="reg-username"
+                      value={username}
+                      onChange={(e) => {
+                        setUsernameTouched(true);
+                        setUsername(e.target.value);
+                      }}
+                      placeholder="budi.owner"
+                      required
                     />
                   </div>
                   <div>
@@ -513,6 +1141,19 @@ export const AuthPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                <label className="flex items-start gap-2.5 rounded-lg border border-[#20A88A]/30 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={setup2faAfterRegister}
+                    onChange={(e) => setSetup2faAfterRegister(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-foreground leading-snug">
+                    <strong>Langsung pasang 2FAS Auth / Authenticator</strong> setelah usaha dibuat{' '}
+                    <span className="text-muted-foreground">(direkomendasikan — bebas ekosistem Google &amp; aktif offline)</span>.
+                  </span>
+                </label>
 
                 <Button type="submit" variant="accent" className="w-full" size="lg" disabled={loading}>
                   {loading ? 'Menyiapkan Database Lokal...' : 'Buat Akun & Mulai Gunakan Offline'}

@@ -1,4 +1,4 @@
-import { Cloud, Copy, Link2, Plus, Shield, Users } from 'lucide-react';
+import { Cloud, Copy, KeyRound, Link2, Plus, RefreshCw, Shield, ShieldCheck, Users } from 'lucide-react';
 import * as React from 'react';
 import type { CreatedTeamInvite } from '@/application/services/cloud-sync.service';
 import type { MemberWorkloadSummary } from '@/application/services/team.service';
@@ -37,7 +37,7 @@ export const TeamPage: React.FC = () => {
   const notify = useAppStore((s) => s.notify);
   const activeBusiness = useAppStore((s) => s.activeBusiness);
   const cloudSyncStatus = useAppStore((s) => s.cloudSyncStatus);
-  const setRoute = useAppStore((s) => s.setRoute);
+  const openSettingsTab = useAppStore((s) => s.openSettingsTab);
 
   const [tab, setTab] = React.useState<'members' | 'roles' | 'activity'>('members');
   const [workloads, setWorkloads] = React.useState<MemberWorkloadSummary[]>([]);
@@ -56,6 +56,7 @@ export const TeamPage: React.FC = () => {
 
   // Multi-device Online Invite Modal
   const [inviteLoadingId, setInviteLoadingId] = React.useState<string | null>(null);
+  const [inviteExpiryHours, setInviteExpiryHours] = React.useState<number>(24);
   const [createdInvite, setCreatedInvite] = React.useState<CreatedTeamInvite | null>(null);
 
   const canManage = session ? hasPermission(session.role, 'team:manage') : false;
@@ -122,17 +123,18 @@ export const TeamPage: React.FC = () => {
     }
   };
 
-  const handleCreateDeviceInvite = async (memberId: string) => {
+  const handleCreateDeviceInvite = async (memberId: string, customHours?: number) => {
     const ctx = getAuthContext();
     if (!container || !ctx) return;
+    const hours = customHours ?? inviteExpiryHours;
     setInviteLoadingId(memberId);
     try {
-      const inv = await container.cloudSync.createTeamInvite(ctx, memberId, { expiresHours: 72 });
+      const inv = await container.cloudSync.createTeamInvite(ctx, memberId, { expiresHours: hours });
       setCreatedInvite(inv);
       notify({
         type: 'success',
-        title: `Kode undangan untuk ${inv.memberName} dibuat`,
-        description: 'Kirim tautan atau kode TFJOIN ke perangkat anggota.',
+        title: `Kode verifikasi untuk ${inv.memberName} dibuat`,
+        description: `Kode: ${inv.inviteCode} • PIN 6 angka terpisah (berlaku ${hours} jam).`,
       });
     } catch (err) {
       notify({
@@ -168,11 +170,11 @@ export const TeamPage: React.FC = () => {
                 Ingin anggota tim mengakses dari HP / Laptop masing-masing secara online?
               </p>
               <p className="text-muted-foreground">
-                Aktifkan <strong>Sinkronisasi Online (Supabase)</strong> agar Owner bisa membagikan kode gabung per peran (Admin, Supervisor, Staff, Viewer) sambil tetap memegang kendali penuh data.
+                Aktifkan <strong>Sinkronisasi Online (Supabase)</strong> agar Owner bisa menerbitkan <strong>Kode Verifikasi + PIN 6 angka</strong> sesuai peran sambil tetap memegang kendali penuh data.
               </p>
             </div>
           </div>
-          <Button size="sm" variant="accent" onClick={() => setRoute('settings')}>
+          <Button size="sm" variant="accent" onClick={() => openSettingsTab('sync')}>
             <Cloud className="h-3.5 w-3.5" /> Atur di Pengaturan
           </Button>
         </div>
@@ -328,22 +330,22 @@ export const TeamPage: React.FC = () => {
                           disabled={inviteLoadingId === w.member.id}
                           onClick={() => {
                             if (!cloudSyncStatus.bound) {
-                              setRoute('settings');
+                              openSettingsTab('sync');
                               notify({
                                 type: 'info',
                                 title: 'Aktifkan Sinkronisasi Online dulu',
                                 description:
-                                  'Buka tab Sinkronisasi Online (Supabase) di Pengaturan untuk mengaktifkan undangan multi-perangkat.',
+                                  'Aktifkan Ruang Kerja Online (Supabase) di halaman ini untuk membuat Kode Verifikasi Undangan Tim.',
                               });
                               return;
                             }
                             void handleCreateDeviceInvite(w.member.id);
                           }}
                         >
-                          <Link2 className="h-3.5 w-3.5" />
+                          <KeyRound className="h-3.5 w-3.5" />
                           {inviteLoadingId === w.member.id
                             ? 'Membuat Kode...'
-                            : 'Undang ke Perangkat Lain (Online)'}
+                            : 'Buat Kode Undangan Tim'}
                         </Button>
                       </div>
                     )}
@@ -458,14 +460,18 @@ export const TeamPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Created Multi-Device Invite Modal */}
+      {/* Created Multi-Device Invite Modal (Kode Verifikasi + PIN 6 Angka) */}
       <Modal
         open={Boolean(createdInvite)}
         onOpenChange={(open) => {
           if (!open) setCreatedInvite(null);
         }}
-        title={createdInvite ? `Undangan Perangkat — ${createdInvite.memberName}` : 'Undangan Perangkat'}
-        description="Kirim tautan atau kode di bawah ke HP/laptop anggota. Hak akses mengikuti peran yang ditetapkan Owner dan dapat dicabut kapan saja."
+        title={
+          createdInvite
+            ? `Kode Verifikasi Undangan — ${createdInvite.memberName}`
+            : 'Kode Verifikasi Undangan'
+        }
+        description="Bagikan Kode Undangan + PIN Verifikasi 6 angka ke anggota. Untuk keamanan maksimal, kirim PIN lewat pesan terpisah atau sebutkan langsung."
       >
         {createdInvite && (
           <div className="space-y-3 text-xs">
@@ -473,15 +479,122 @@ export const TeamPage: React.FC = () => {
               <div>
                 <p className="font-bold text-foreground">{createdInvite.memberName}</p>
                 <p className="text-[11px] text-muted-foreground">
-                  Berlaku hingga: {formatDateTime(createdInvite.expiresAt, tz)}
+                  Berlaku {createdInvite.expiresHours} jam • Kedaluwarsa:{' '}
+                  {formatDateTime(createdInvite.expiresAt, tz)}
                 </p>
               </div>
               <Badge variant="teal">{ROLE_LABELS[createdInvite.role]}</Badge>
             </div>
 
+            {/* Primary Verification Code + 6-Digit PIN Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    1. Kode Undangan
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[11px]"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(createdInvite.inviteCode);
+                      notify({ type: 'success', title: 'Kode undangan disalin!' });
+                    }}
+                  >
+                    <Copy className="h-3 w-3" /> Salin
+                  </Button>
+                </div>
+                <p
+                  data-testid="invite-short-code"
+                  className="font-mono text-xl font-extrabold tracking-widest text-[#16324F] dark:text-[#DFF5EF] select-all"
+                >
+                  {createdInvite.inviteCode}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  8 karakter ringkas, sekali pakai
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#20A88A]/50 bg-[#DFF5EF]/40 dark:bg-[#123d35]/40 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#102D46] dark:text-[#DFF5EF]">
+                    2. PIN Verifikasi 6 Angka
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-[11px]"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(createdInvite.verificationPin);
+                      notify({ type: 'success', title: 'PIN verifikasi disalin!' });
+                    }}
+                  >
+                    <Copy className="h-3 w-3" /> Salin PIN
+                  </Button>
+                </div>
+                <p
+                  data-testid="invite-verification-pin"
+                  className="font-mono text-xl font-extrabold tracking-[0.2em] text-[#20A88A] select-all"
+                >
+                  {createdInvite.verificationPinFormatted}
+                </p>
+                <p className="text-[10px] text-muted-foreground">
+                  Tidak ada di URL • Hanya ditampilkan sekali ini
+                </p>
+              </div>
+            </div>
+
+            {/* Defense-in-depth Security Explanation */}
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+              <ShieldCheck className="h-4 w-4 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
+              <p>
+                <strong>Pertahanan Data:</strong> PIN 6 angka disimpan ter-hash (SHA-256) di server dan{' '}
+                <strong>tidak pernah disisipkan ke tautan</strong>. Jika salah PIN 5 kali, kode langsung dikunci
+                permanen di database Supabase.
+              </p>
+            </div>
+
+            {/* Expiry selector + Regenerate button */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+              <div className="flex items-center gap-2">
+                <Label htmlFor="invite-expiry-select" className="mb-0 text-[11px] whitespace-nowrap">
+                  Masa Berlaku:
+                </Label>
+                <Select
+                  id="invite-expiry-select"
+                  value={String(inviteExpiryHours)}
+                  onChange={(e) => setInviteExpiryHours(Number(e.target.value))}
+                  className="h-8 text-xs w-auto"
+                >
+                  <option value="1">1 Jam (Paling Ketat)</option>
+                  <option value="24">24 Jam (Disarankan)</option>
+                  <option value="72">72 Jam (3 Hari)</option>
+                </Select>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={inviteLoadingId === createdInvite.memberId}
+                onClick={() =>
+                  void handleCreateDeviceInvite(createdInvite.memberId, inviteExpiryHours)
+                }
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${inviteLoadingId === createdInvite.memberId ? 'animate-spin' : ''}`}
+                />
+                Buat Kode Baru
+              </Button>
+            </div>
+
             {createdInvite.joinUrl && (
               <div>
-                <Label>Tautan Gabung 1-Klik (Vercel)</Label>
+                <Label className="flex items-center gap-1.5">
+                  <Link2 className="h-3.5 w-3.5 text-[#20A88A]" /> Tautan Gabung 1-Klik (Tanpa PIN)
+                </Label>
                 <div className="flex gap-2">
                   <Input readOnly value={createdInvite.joinUrl} className="font-mono text-[11px]" />
                   <Button
@@ -499,38 +612,68 @@ export const TeamPage: React.FC = () => {
               </div>
             )}
 
-            <div>
-              <Label>Kode Gabung Tim (TFJOIN:...)</Label>
-              <textarea
-                readOnly
-                rows={3}
-                value={createdInvite.inviteToken}
-                className="w-full rounded-lg border border-input bg-muted/40 p-2 font-mono text-[11px]"
-              />
-            </div>
-
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
+            {/* WhatsApp Copy Buttons */}
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <Button
                 type="button"
                 variant="outline"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(createdInvite.inviteToken);
-                  notify({ type: 'success', title: 'Kode TFJOIN disalin!' });
+                  await navigator.clipboard.writeText(createdInvite.whatsappMessageWithPin);
+                  notify({
+                    type: 'success',
+                    title: 'Pesan WA (+ PIN) disalin!',
+                    description: 'Pastikan hanya dikirim ke chat pribadi anggota yang bersangkutan.',
+                  });
                 }}
               >
-                <Copy className="h-3.5 w-3.5" /> Salin Kode
+                <Copy className="h-3.5 w-3.5" /> Salin WA (+ PIN)
               </Button>
               <Button
                 type="button"
                 variant="accent"
                 onClick={async () => {
                   await navigator.clipboard.writeText(createdInvite.whatsappMessage);
-                  notify({ type: 'success', title: 'Pesan WhatsApp undangan disalin!' });
+                  notify({
+                    type: 'success',
+                    title: 'Pesan WA (Tanpa PIN) disalin!',
+                    description: `Kirim PIN ${createdInvite.verificationPinFormatted} lewat pesan terpisah atau telepon.`,
+                  });
                 }}
               >
-                <Copy className="h-3.5 w-3.5" /> Salin Pesan WhatsApp
+                <Copy className="h-3.5 w-3.5" /> Salin WA (Tanpa PIN — Paling Aman)
               </Button>
             </div>
+
+            {/* Collapsible Legacy/BYO TFJOIN Token */}
+            <details className="rounded-lg border border-border p-2.5 text-[11px]">
+              <summary className="cursor-pointer font-semibold text-muted-foreground select-none">
+                Opsi Lanjutan: Token Cadangan Lengkap (TFJOIN — Tanpa PIN)
+              </summary>
+              <div className="mt-2 space-y-2">
+                <p className="text-[11px] text-muted-foreground">
+                  Berguna bila perangkat staf memakai server Supabase kustom (BYO) tanpa env Vercel. Anggota tetap wajib memasukkan PIN 6 angka di atas.
+                </p>
+                <textarea
+                  readOnly
+                  rows={2}
+                  value={createdInvite.inviteToken}
+                  className="w-full rounded-lg border border-input bg-muted/40 p-2 font-mono text-[10px]"
+                />
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(createdInvite.inviteToken);
+                      notify({ type: 'success', title: 'Token cadangan TFJOIN disalin!' });
+                    }}
+                  >
+                    <Copy className="h-3 w-3" /> Salin Token TFJOIN
+                  </Button>
+                </div>
+              </div>
+            </details>
           </div>
         )}
       </Modal>

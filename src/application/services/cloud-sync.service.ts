@@ -148,6 +148,7 @@ export interface TeamInviteTokenPayload {
   member_name: string;
   role: RoleCode;
   username?: string;
+  requires_pin?: boolean;
   expires_at: string;
   /** Optional BYO Supabase endpoint so invited staff connects with 1 click even without Vercel env vars */
   supabase_url?: string;
@@ -155,13 +156,29 @@ export interface TeamInviteTokenPayload {
 }
 
 export interface CreatedTeamInvite {
-  inviteCode: string;
-  inviteToken: string; // TFJOIN:...
+  inviteCode: string; // Ringkas: XXXX-XXXX
+  verificationPin: string; // 6 angka rahasia (TIDAK pernah ditaruh di URL)
+  verificationPinFormatted: string; // e.g. "482 916"
+  inviteToken: string; // TFJOIN:... (kompatibilitas & mode BYO)
   joinUrl: string;
-  whatsappMessage: string;
+  whatsappMessage: string; // Pesan WA aman (Kode + Link, PIN kirim terpisah)
+  whatsappMessageWithPin: string; // Pesan WA lengkap (Kode + PIN + Link)
   expiresAt: string;
+  expiresHours: number;
+  memberId: string;
   memberName: string;
   role: RoleCode;
+}
+
+export interface TeamInvitePreview {
+  inviteCode: string;
+  businessName: string;
+  memberName: string;
+  username: string;
+  role: RoleCode;
+  requiresPin: boolean;
+  expiresAt: string;
+  remainingAttempts: number;
 }
 
 export interface CloudConnectedDevice {
@@ -186,6 +203,10 @@ export interface CloudTeamInviteRecord {
   max_uses: number;
   used_count: number;
   is_revoked: boolean;
+  requires_pin?: boolean;
+  failed_attempts?: number;
+  max_failed_attempts?: number;
+  locked_at?: string | null;
   created_at: string;
 }
 
@@ -243,9 +264,68 @@ export function decodeTeamInviteToken(raw: string): TeamInviteTokenPayload | nul
   }
 }
 
+/**
+ * Extracts and normalizes a team invite code from:
+ *  - Short 8-char code: "K7M4-9P2X" or "k7m49p2x" -> "K7M4-9P2X"
+ *  - Legacy code: "INV-XXXX-XXXX-XXXX"
+ *  - Token string: "TFJOIN:..."
+ *  - Pasted WhatsApp message containing either format
+ */
+export function normalizeInviteCodeInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const decoded = decodeTeamInviteToken(trimmed);
+  if (decoded?.code) {
+    return decoded.code.trim().toUpperCase();
+  }
+  const legacyMatch = trimmed.toUpperCase().match(/INV-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+  if (legacyMatch) return legacyMatch[0];
+
+  const shortDashMatch = trimmed.toUpperCase().match(/\b([A-Z2-9]{4})-([A-Z2-9]{4})\b/);
+  if (shortDashMatch) return `${shortDashMatch[1]}-${shortDashMatch[2]}`;
+
+  const compact = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (compact.length === 8) {
+    return `${compact.slice(0, 4)}-${compact.slice(4, 8)}`;
+  }
+  return trimmed.toUpperCase();
+}
+
+export function formatVerificationPin(pin: string): string {
+  const digits = pin.replace(/\D/g, '').slice(0, 6);
+  if (digits.length === 6) {
+    return `${digits.slice(0, 3)} ${digits.slice(3, 6)}`;
+  }
+  return digits;
+}
+
+const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars (5 bits/char, no 0/O/1/I)
+
+/**
+ * Generates an easy-to-type 8-character cryptographic invite code (e.g. "K7M4-9P2X", 40-bit entropy).
+ */
 function generateInviteCode(): string {
-  const hex = bytesToHex(randomBytes(6)).toUpperCase();
-  return `INV-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+  const rnd = randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i += 1) {
+    out += INVITE_CODE_ALPHABET[rnd[i] & 31];
+  }
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+/**
+ * Generates an unbiased cryptographic 6-digit verification PIN (000000-999999).
+ */
+function generateVerificationPin(): string {
+  // Rejection sampling over 32-bit unsigned int for uniform distribution mod 1_000_000
+  const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+  for (;;) {
+    const b = randomBytes(4);
+    const val = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
+    if (val < limit) {
+      return String(val % 1_000_000).padStart(6, '0');
+    }
+  }
 }
 
 function generateSessionToken(): string {
@@ -528,39 +608,45 @@ export class CloudSyncService {
     const userRecord = await this.userRepo.getById(member.user_id);
     const business = await this.businessRepo.getById(ctx.businessId);
     const inviteCode = generateInviteCode();
-    const expiresHours = options?.expiresHours ?? 72;
+    const verificationPin = generateVerificationPin();
+    const verificationPinFormatted = formatVerificationPin(verificationPin);
+    const expiresHours = options?.expiresHours ?? 24;
     const maxUses = options?.maxUses ?? 1;
 
-    const res = await this.transport.callRpc<{ ok: boolean; invite_code: string; expires_at: string }>(
-      endpoint,
-      'tf_create_invite',
-      {
-        p_business_id: ctx.businessId,
-        p_session_token: binding.sessionToken,
-        p_invite_code: inviteCode,
-        p_target_user_id: member.user_id,
-        p_target_member_id: member.id,
-        p_target_name: member.full_name,
-        p_target_username: userRecord?.username ?? '',
-        p_target_email: member.email ?? '',
-        p_target_phone: member.phone ?? '',
-        p_target_job_title: member.job_title ?? 'Anggota',
-        p_target_role: member.role_code,
-        p_expires_hours: expiresHours,
-        p_max_uses: maxUses,
-      },
-    );
+    const res = await this.transport.callRpc<{
+      ok: boolean;
+      invite_code: string;
+      requires_pin?: boolean;
+      expires_at: string;
+    }>(endpoint, 'tf_create_invite', {
+      p_business_id: ctx.businessId,
+      p_session_token: binding.sessionToken,
+      p_invite_code: inviteCode,
+      p_target_user_id: member.user_id,
+      p_target_member_id: member.id,
+      p_target_name: member.full_name,
+      p_target_username: userRecord?.username ?? '',
+      p_target_email: member.email ?? '',
+      p_target_phone: member.phone ?? '',
+      p_target_job_title: member.job_title ?? 'Anggota',
+      p_target_role: member.role_code,
+      p_expires_hours: expiresHours,
+      p_max_uses: maxUses,
+      p_verification_pin: verificationPin,
+    });
 
     const cfg = await this.getConfig();
+    const finalCode = res.invite_code || inviteCode;
     const tokenPayload: TeamInviteTokenPayload = {
       v: 1,
-      code: res.invite_code || inviteCode,
+      code: finalCode,
       business_name: business?.name ?? binding.businessName,
       member_name: member.full_name,
       role: member.role_code,
       username: userRecord?.username,
+      requires_pin: true,
       expires_at: res.expires_at,
-      // Include endpoint in BYO mode so staff doesn't have to configure Supabase manually
+      // Include endpoint in BYO mode so staff doesn't have to configure Supabase manually (PIN is NEVER embedded!)
       ...(cfg.source === 'custom_settings'
         ? { supabase_url: cfg.supabaseUrl, supabase_key: cfg.supabaseKey }
         : {}),
@@ -569,33 +655,118 @@ export class CloudSyncService {
     const origin =
       options?.appOrigin ??
       (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
-    const joinUrl = origin ? `${origin}/?join=${encodeURIComponent(inviteToken)}` : '';
+    // Short clean URL when Vercel env is configured; BYO mode embeds public endpoint token (never PIN!)
+    const joinQueryParam = cfg.source === 'custom_settings' ? inviteToken : finalCode;
+    const joinUrl = origin ? `${origin}/?join=${encodeURIComponent(joinQueryParam)}` : '';
 
     const whatsappMessage =
       `Halo ${member.full_name},\n\n` +
-      `Anda diundang bergabung ke ruang kerja *${tokenPayload.business_name}* di *TaskFlow UMKM* dengan peran *${member.role_code.toUpperCase()}*.\n\n` +
-      (joinUrl ? `1. Klik tautan berikut di HP/Laptop Anda:\n${joinUrl}\n\n` : '') +
-      `Atau buka TaskFlow UMKM → pilih tab *Gabung Tim (Online)* lalu tempel kode ini:\n${inviteToken}\n\n` +
-      `Username yang disarankan: ${userRecord?.username || '-'}\n` +
-      `Buat password lokal perangkat Anda saat bergabung. Akses dikelola langsung oleh Owner usaha.`;
+      `Anda diundang bergabung ke ruang kerja *${tokenPayload.business_name}* di *TaskFlow UMKM* sebagai *${member.role_code.toUpperCase()}*.\n\n` +
+      `Kode Undangan: *${finalCode}*\n` +
+      (joinUrl ? `Tautan Gabung: ${joinUrl}\n` : '') +
+      `\nLangkah masuk:\n` +
+      `1. Buka tautan di atas (atau buka TaskFlow → tab *Gabung Tim*).\n` +
+      `2. Masukkan Kode Undangan *${finalCode}* dan *PIN Verifikasi 6 angka* (dikirim terpisah oleh Owner demi keamanan).\n` +
+      `3. Username disarankan: *${userRecord?.username || '-'}*.\n\n` +
+      `Kode berlaku ${expiresHours} jam (sekali pakai, otomatis terkunci jika salah PIN 5x).`;
+
+    const whatsappMessageWithPin =
+      `Halo ${member.full_name},\n\n` +
+      `Anda diundang bergabung ke *${tokenPayload.business_name}* di *TaskFlow UMKM* sebagai *${member.role_code.toUpperCase()}*.\n\n` +
+      `Kode Undangan: *${finalCode}*\n` +
+      `PIN Verifikasi: *${verificationPinFormatted}*\n` +
+      (joinUrl ? `Tautan Gabung: ${joinUrl}\n` : '') +
+      `Username disarankan: *${userRecord?.username || '-'}*\n\n` +
+      `Buka tab *Gabung Tim*, masukkan Kode & PIN Verifikasi di atas, lalu buat password lokal perangkat Anda. Berlaku ${expiresHours} jam (sekali pakai).`;
 
     return {
-      inviteCode: tokenPayload.code,
+      inviteCode: finalCode,
+      verificationPin,
+      verificationPinFormatted,
       inviteToken,
       joinUrl,
       whatsappMessage,
+      whatsappMessageWithPin,
       expiresAt: res.expires_at,
+      expiresHours,
+      memberId: member.id,
       memberName: member.full_name,
       role: member.role_code,
     };
   }
 
   /**
+   * Safe server-side preview for a short verification code (e.g. "K7M4-9P2X") before redeeming.
+   * Never returns session tokens or business records.
+   */
+  public async previewTeamInvite(
+    inviteInput: string,
+    options?: {
+      overrideSupabaseUrl?: string;
+      overrideSupabaseKey?: string;
+    },
+  ): Promise<TeamInvitePreview> {
+    const rawInvite = inviteInput.trim();
+    if (!rawInvite) {
+      throw new ValidationError('Masukkan Kode Undangan Tim (contoh: K7M4-9P2X) terlebih dahulu.');
+    }
+
+    const decoded = decodeTeamInviteToken(rawInvite);
+    const inviteCode = normalizeInviteCodeInput(rawInvite);
+    let endpoint: SupabaseEndpointConfig;
+    if (options?.overrideSupabaseUrl?.trim() && options?.overrideSupabaseKey?.trim()) {
+      endpoint = validateSupabaseEndpointConfig(
+        options.overrideSupabaseUrl,
+        options.overrideSupabaseKey,
+      );
+    } else if (decoded?.supabase_url && decoded?.supabase_key) {
+      endpoint = validateSupabaseEndpointConfig(decoded.supabase_url, decoded.supabase_key);
+    } else {
+      endpoint = await this.requireEndpointConfig();
+    }
+
+    const res = await this.transport.callRpc<{
+      ok: boolean;
+      error_code?: string;
+      message?: string;
+      invite_code?: string;
+      business_name?: string;
+      target_name?: string;
+      target_username?: string;
+      target_role?: RoleCode;
+      requires_pin?: boolean;
+      expires_at?: string;
+      remaining_attempts?: number;
+    }>(endpoint, 'tf_preview_invite', {
+      p_invite_code: inviteCode,
+    });
+
+    if (!res?.ok) {
+      throw new AuthError(res?.message || 'Kode undangan tidak valid atau sudah kedaluwarsa.', {
+        errorCode: res?.error_code ?? 'INVALID_INVITE',
+      });
+    }
+
+    return {
+      inviteCode: res.invite_code || inviteCode,
+      businessName: res.business_name || decoded?.business_name || 'Workspace UMKM',
+      memberName: res.target_name || decoded?.member_name || '',
+      username: res.target_username || decoded?.username || '',
+      role: res.target_role || decoded?.role || 'staff',
+      requiresPin: res.requires_pin ?? true,
+      expiresAt: res.expires_at || decoded?.expires_at || '',
+      remainingAttempts: Number(res.remaining_attempts ?? 5),
+    };
+  }
+
+  /**
    * Team member (Staff / Supervisor / Administrator / Viewer) joins an Owner's workspace
-   * on a separate phone or laptop using a TFJOIN token or raw INV- code.
+   * on a separate phone or laptop using a short verification code (XXXX-XXXX) + 6-digit PIN
+   * (or backward-compatible TFJOIN token).
    */
   public async joinTeamWithInvite(input: {
     inviteInput: string;
+    verificationPin?: string;
     username: string;
     password: string;
     fullName?: string;
@@ -609,7 +780,7 @@ export class CloudSyncService {
   }> {
     const rawInvite = input.inviteInput.trim();
     if (!rawInvite) {
-      throw new ValidationError('Tempel kode undangan (TFJOIN:...) dari Owner terlebih dahulu.');
+      throw new ValidationError('Masukkan Kode Undangan Tim (contoh: K7M4-9P2X) dari Owner terlebih dahulu.');
     }
     const cleanUsername = input.username.trim().toLowerCase();
     if (cleanUsername.length < 3) {
@@ -620,7 +791,8 @@ export class CloudSyncService {
     }
 
     const decoded = decodeTeamInviteToken(rawInvite);
-    const inviteCode = decoded?.code ?? rawInvite.toUpperCase();
+    const inviteCode = normalizeInviteCodeInput(rawInvite);
+    const cleanPin = (input.verificationPin ?? '').replace(/\D/g, '').trim();
 
     // Resolve Supabase endpoint (override -> embedded in TFJOIN -> configured/Vercel env)
     let endpoint: SupabaseEndpointConfig;
@@ -648,14 +820,17 @@ export class CloudSyncService {
 
     const redeemed = await this.transport.callRpc<{
       ok: boolean;
-      workspace: {
+      error_code?: string;
+      message?: string;
+      remaining_attempts?: number;
+      workspace?: {
         business_id: string;
         business_name: string;
         timezone: string;
         currency: string;
         owner_name: string;
       };
-      member: {
+      member?: {
         user_id: string;
         member_id: string;
         full_name: string;
@@ -671,7 +846,19 @@ export class CloudSyncService {
       p_device_name: identity.deviceName,
       p_platform: identity.platform,
       p_new_session_token: newSessionToken,
+      p_verification_pin: cleanPin || null,
     });
+
+    if (!redeemed?.ok || !redeemed.workspace || !redeemed.member) {
+      throw new AuthError(
+        redeemed?.message ||
+          'Kode undangan atau PIN verifikasi 6 angka tidak valid. Periksa kembali kode dari Owner.',
+        {
+          errorCode: redeemed?.error_code ?? 'INVALID_INVITE',
+          remainingAttempts: redeemed?.remaining_attempts,
+        },
+      );
+    }
 
     const ws = redeemed.workspace;
     const mem = redeemed.member;

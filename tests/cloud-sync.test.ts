@@ -77,6 +77,10 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       target_phone: string;
       target_job_title: string;
       target_role: RoleCode;
+      verification_pin_hash: string | null;
+      failed_attempts: number;
+      max_failed_attempts: number;
+      locked_at: string | null;
       expires_at: string;
       max_uses: number;
       used_count: number;
@@ -182,9 +186,11 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       if (!caller || caller.is_revoked || !['owner', 'administrator'].includes(caller.role_code)) {
         throw new Error('Hanya Owner atau Administrator yang dapat membuat undangan.');
       }
-      const code = String(params.p_invite_code).toUpperCase();
+      const code = String(params.p_invite_code).trim().toUpperCase();
+      const cleanPin = String(params.p_verification_pin ?? '').replace(/\s+/g, '');
+      const pinHash = cleanPin ? await sha256Hex(`${code}:${cleanPin}`) : null;
       const expiresAt = new Date(
-        Date.now() + Number(params.p_expires_hours || 72) * 3_600_000,
+        Date.now() + Number(params.p_expires_hours || 24) * 3_600_000,
       ).toISOString();
       this.members.set(`${bizId}:${String(params.p_target_member_id)}`, {
         business_id: bizId,
@@ -209,25 +215,173 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
         target_phone: String(params.p_target_phone || ''),
         target_job_title: String(params.p_target_job_title || 'Anggota'),
         target_role: params.p_target_role as RoleCode,
+        verification_pin_hash: pinHash,
+        failed_attempts: 0,
+        max_failed_attempts: 5,
+        locked_at: null,
         expires_at: expiresAt,
         max_uses: Number(params.p_max_uses || 1),
         used_count: 0,
         is_revoked: false,
         created_at: new Date().toISOString(),
       });
-      return { ok: true, invite_code: code, expires_at: expiresAt } as TResult;
+      return {
+        ok: true,
+        invite_code: code,
+        requires_pin: Boolean(pinHash),
+        expires_at: expiresAt,
+      } as TResult;
+    }
+
+    if (rpcName === 'tf_preview_invite') {
+      const code = String(params.p_invite_code ?? '').trim().toUpperCase();
+      const inv = this.invites.get(code);
+      if (!inv) {
+        return {
+          ok: false,
+          error_code: 'NOT_FOUND',
+          message: 'Kode undangan tidak ditemukan. Periksa kembali penulisan kode.',
+        } as TResult;
+      }
+      if (inv.locked_at) {
+        return {
+          ok: false,
+          error_code: 'INVITE_LOCKED',
+          message:
+            'Kode undangan ini dikunci otomatis karena terlalu banyak percobaan PIN salah. Minta kode baru kepada Owner.',
+        } as TResult;
+      }
+      if (inv.is_revoked) {
+        return {
+          ok: false,
+          error_code: 'REVOKED',
+          message: 'Kode undangan ini sudah dibatalkan oleh Owner.',
+        } as TResult;
+      }
+      if (new Date(inv.expires_at).getTime() < Date.now()) {
+        return {
+          ok: false,
+          error_code: 'EXPIRED',
+          message: 'Kode undangan sudah kedaluwarsa. Minta kode baru kepada Owner.',
+        } as TResult;
+      }
+      if (inv.used_count >= inv.max_uses) {
+        return {
+          ok: false,
+          error_code: 'EXHAUSTED',
+          message: 'Kode undangan ini sudah pernah digunakan. Minta kode baru kepada Owner.',
+        } as TResult;
+      }
+      const ws = this.workspaces.get(inv.business_id);
+      if (!ws) {
+        return {
+          ok: false,
+          error_code: 'WORKSPACE_MISSING',
+          message: 'Ruang kerja usaha tidak ditemukan.',
+        } as TResult;
+      }
+      const mem = this.members.get(`${inv.business_id}:${inv.target_member_id}`);
+      if (mem && !mem.is_active) {
+        return {
+          ok: false,
+          error_code: 'MEMBER_INACTIVE',
+          message: 'Akun anggota ini sedang dinonaktifkan oleh Owner.',
+        } as TResult;
+      }
+      return {
+        ok: true,
+        invite_code: inv.invite_code,
+        business_name: ws.business_name,
+        target_name: mem?.full_name ?? inv.target_name,
+        target_username: mem?.username || inv.target_username,
+        target_role: mem?.role_code ?? inv.target_role,
+        requires_pin: Boolean(inv.verification_pin_hash),
+        expires_at: inv.expires_at,
+        remaining_attempts: Math.max(0, inv.max_failed_attempts - inv.failed_attempts),
+      } as TResult;
     }
 
     if (rpcName === 'tf_redeem_invite') {
-      const code = String(params.p_invite_code).trim().toUpperCase();
+      const code = String(params.p_invite_code ?? '').trim().toUpperCase();
       const inv = this.invites.get(code);
-      if (!inv || inv.is_revoked || inv.used_count >= inv.max_uses) {
-        throw new Error('Kode undangan tidak valid, sudah terpakai, atau dibatalkan Owner.');
+      if (!inv) {
+        return {
+          ok: false,
+          error_code: 'NOT_FOUND',
+          message: 'Kode undangan tidak ditemukan. Periksa kembali penulisan kode.',
+        } as TResult;
+      }
+      if (inv.locked_at) {
+        return {
+          ok: false,
+          error_code: 'INVITE_LOCKED',
+          remaining_attempts: 0,
+          message:
+            'Kode undangan ini telah dikunci permanen karena 5x percobaan PIN salah. Minta Owner menerbitkan kode baru.',
+        } as TResult;
+      }
+      if (inv.is_revoked) {
+        return {
+          ok: false,
+          error_code: 'REVOKED',
+          message: 'Kode undangan ini sudah dibatalkan oleh Owner.',
+        } as TResult;
+      }
+      if (new Date(inv.expires_at).getTime() < Date.now()) {
+        return {
+          ok: false,
+          error_code: 'EXPIRED',
+          message: 'Kode undangan sudah kedaluwarsa. Minta kode baru kepada Owner.',
+        } as TResult;
+      }
+      if (inv.used_count >= inv.max_uses) {
+        return {
+          ok: false,
+          error_code: 'EXHAUSTED',
+          message: 'Kode undangan ini sudah pernah digunakan. Minta kode baru kepada Owner.',
+        } as TResult;
+      }
+      if (inv.verification_pin_hash) {
+        const cleanPin = String(params.p_verification_pin ?? '').replace(/\s+/g, '');
+        const candidateHash = cleanPin ? await sha256Hex(`${inv.invite_code}:${cleanPin}`) : '';
+        if (!cleanPin || candidateHash !== inv.verification_pin_hash) {
+          inv.failed_attempts += 1;
+          if (inv.failed_attempts >= inv.max_failed_attempts) {
+            inv.is_revoked = true;
+            inv.locked_at = new Date().toISOString();
+            return {
+              ok: false,
+              error_code: 'INVITE_LOCKED',
+              remaining_attempts: 0,
+              message:
+                'PIN verifikasi salah terlalu banyak (5x). Demi keamanan data usaha, kode undangan ini langsung dikunci permanen — minta Owner membuat kode baru.',
+            } as TResult;
+          }
+          const remaining = inv.max_failed_attempts - inv.failed_attempts;
+          return {
+            ok: false,
+            error_code: 'INVALID_PIN',
+            remaining_attempts: remaining,
+            message: `PIN verifikasi 6 angka salah. Sisa percobaan: ${remaining} kali sebelum kode dikunci otomatis.`,
+          } as TResult;
+        }
       }
       const ws = this.workspaces.get(inv.business_id);
-      if (!ws) throw new Error('Workspace tidak ditemukan.');
+      if (!ws) {
+        return {
+          ok: false,
+          error_code: 'WORKSPACE_MISSING',
+          message: 'Ruang kerja usaha tidak ditemukan di server.',
+        } as TResult;
+      }
       const mem = this.members.get(`${inv.business_id}:${inv.target_member_id}`);
-      if (mem && !mem.is_active) throw new Error('Anggota dinonaktifkan oleh Owner.');
+      if (mem && !mem.is_active) {
+        return {
+          ok: false,
+          error_code: 'MEMBER_INACTIVE',
+          message: 'Akun anggota ini sedang dinonaktifkan oleh Owner.',
+        } as TResult;
+      }
       const effectiveRole = mem?.role_code ?? inv.target_role;
       const now = new Date().toISOString();
       this.devices.set(`${inv.business_id}:${String(params.p_device_id)}`, {
@@ -371,7 +525,12 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
             role_code: m?.role_code ?? d.role_code,
           };
         });
-      const invites = Array.from(this.invites.values()).filter((i) => i.business_id === bizId);
+      const invites = Array.from(this.invites.values())
+        .filter((i) => i.business_id === bizId)
+        .map((i) => ({
+          ...i,
+          requires_pin: Boolean(i.verification_pin_hash),
+        }));
       return { ok: true, devices, invites } as TResult;
     }
 
@@ -495,15 +654,24 @@ describe('Online Multi-Device Team Sync via Supabase (Hybrid Offline-First + Own
     expect(enabled.binding.role).toBe('owner');
     expect(enabled.syncResult.pushedCount).toBeGreaterThan(5);
 
-    // Owner generates a role-bound invite token (TFJOIN:...) for Siti Kasir
+    // Owner generates a short verification code (XXXX-XXXX) + separate 6-digit PIN for Siti Kasir
     const invite = await ownerApp.cloudSync.createTeamInvite(ownerCtx, staffMember.id, {
       appOrigin: 'https://taskflow-umkm.vercel.app',
     });
+    expect(invite.inviteCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    expect(invite.verificationPin).toMatch(/^\d{6}$/);
+    expect(invite.verificationPinFormatted).toMatch(/^\d{3} \d{3}$/);
+    expect(invite.expiresHours).toBe(24);
     expect(invite.inviteToken.startsWith('TFJOIN:')).toBe(true);
-    expect(invite.joinUrl).toContain('https://taskflow-umkm.vercel.app/?join=TFJOIN');
-    const decodedInv = decodeTeamInviteToken(invite.whatsappMessage);
+    // PIN must NEVER be embedded in URL, TFJOIN token, or default safe WhatsApp message!
+    expect(invite.joinUrl).not.toContain(invite.verificationPin);
+    expect(invite.inviteToken).not.toContain(invite.verificationPin);
+    expect(invite.whatsappMessage).not.toContain(invite.verificationPin);
+    expect(invite.whatsappMessageWithPin).toContain(invite.verificationPinFormatted);
+    const decodedInv = decodeTeamInviteToken(invite.inviteToken);
     expect(decodedInv?.role).toBe('staff');
     expect(decodedInv?.business_name).toBe('Kopi Losari Pusat');
+    expect(decodedInv?.requires_pin).toBe(true);
 
     // 2. STAFF DEVICE (Completely separate phone / fresh IndexedDB!)
     if (typeof localStorage !== 'undefined') localStorage.clear();
@@ -511,8 +679,19 @@ describe('Online Multi-Device Team Sync via Supabase (Hybrid Offline-First + Own
       storage: new DexieStorageAdapter(`tf_sync_staff_${generateUuid()}`),
       syncTransport: mockSupabase,
     });
+
+    // Safe server preview confirms business name & role before joining
+    const preview = await staffApp.cloudSync.previewTeamInvite(invite.inviteToken);
+    expect(preview.inviteCode).toBe(invite.inviteCode);
+    expect(preview.businessName).toBe('Kopi Losari Pusat');
+    expect(preview.memberName).toBe('Siti Kasir');
+    expect(preview.role).toBe('staff');
+    expect(preview.requiresPin).toBe(true);
+    expect(preview.remainingAttempts).toBe(5);
+
     const joined = await staffApp.cloudSync.joinTeamWithInvite({
       inviteInput: invite.inviteToken,
+      verificationPin: invite.verificationPinFormatted, // accepts spaced "123 456"
       username: 'siti.kasir',
       password: 'PasswordSiti123',
     });
@@ -598,4 +777,165 @@ describe('Online Multi-Device Team Sync via Supabase (Hybrid Offline-First + Own
     await ownerApp.storage.close();
     await staffApp.storage.close();
   });
+
+  it('enforces 6-digit PIN verification on short XXXX-XXXX code and permanently locks invite after 5 failed attempts', async () => {
+    const mockSupabase = new InMemorySupabaseRpcServer();
+    const SUPA_URL = 'https://taskflow-security.supabase.co';
+    const SUPA_KEY = 'sb_publishable_demo_security_key_1234567890';
+
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const ownerApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_pin_owner_${generateUuid()}`),
+      syncTransport: mockSupabase,
+    });
+    const regOwner = await ownerApp.auth.registerOwnerAndBusiness({
+      fullName: 'Bu Rina Owner',
+      username: 'rina.owner',
+      email: 'rina@bakulnusantara.id',
+      phone: '081111',
+      password: 'Password123',
+      businessName: 'Bakul Nusantara',
+      businessCategory: 'retail',
+      timezone: 'Asia/Makassar',
+    });
+    const ownerCtx = ownerApp.auth.toAuthContext(regOwner.session);
+    await ownerApp.cloudSync.saveConfig(ownerCtx, {
+      supabaseUrl: SUPA_URL,
+      supabaseKey: SUPA_KEY,
+    });
+    const supMember = await ownerApp.team.addMember(ownerCtx, {
+      full_name: 'Doni Supervisor',
+      job_title: 'Supervisor Toko',
+      phone: '083333',
+      email: 'doni@bakulnusantara.id',
+      role_code: 'supervisor',
+      username: 'doni.spv',
+    });
+    await ownerApp.cloudSync.enableWorkspaceSync(ownerCtx);
+
+    // Owner generates short verification code + 6-digit PIN (strict 1-hour expiry)
+    const invite = await ownerApp.cloudSync.createTeamInvite(ownerCtx, supMember.id, {
+      expiresHours: 1,
+      appOrigin: 'https://taskflow-umkm.vercel.app',
+    });
+    expect(invite.expiresHours).toBe(1);
+    expect(invite.inviteCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+
+    // Attacker on another device guesses wrong PINs using lowercase code without hyphen
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const attackerApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_pin_attacker_${generateUuid()}`),
+      syncTransport: mockSupabase,
+    });
+
+    const wrongPin = invite.verificationPin === '000000' ? '999999' : '000000';
+    const compactLowerCode = invite.inviteCode.replace('-', '').toLowerCase();
+
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      let caught: unknown;
+      try {
+        await attackerApp.cloudSync.joinTeamWithInvite({
+          inviteInput: compactLowerCode,
+          verificationPin: attempt === 1 ? '' : wrongPin,
+          username: 'doni.spv',
+          password: 'PasswordDoni123',
+          overrideSupabaseUrl: SUPA_URL,
+          overrideSupabaseKey: SUPA_KEY,
+        });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(AuthError);
+      const authErr = caught as AuthError;
+      expect(authErr.details?.errorCode).toBe('INVALID_PIN');
+      expect(authErr.details?.remainingAttempts).toBe(5 - attempt);
+    }
+
+    // Preview accurately reports 1 attempt left before permanent lock
+    const previewBeforeLock = await attackerApp.cloudSync.previewTeamInvite(compactLowerCode, {
+      overrideSupabaseUrl: SUPA_URL,
+      overrideSupabaseKey: SUPA_KEY,
+    });
+    expect(previewBeforeLock.remainingAttempts).toBe(1);
+
+    // 5th wrong PIN permanently locks the invite on the server!
+    let fifthErr: unknown;
+    try {
+      await attackerApp.cloudSync.joinTeamWithInvite({
+        inviteInput: invite.inviteCode,
+        verificationPin: wrongPin,
+        username: 'doni.spv',
+        password: 'PasswordDoni123',
+        overrideSupabaseUrl: SUPA_URL,
+        overrideSupabaseKey: SUPA_KEY,
+      });
+    } catch (err) {
+      fifthErr = err;
+    }
+    expect(fifthErr).toBeInstanceOf(AuthError);
+    expect((fifthErr as AuthError).details?.errorCode).toBe('INVITE_LOCKED');
+
+    // Even supplying the CORRECT PIN on the 6th try MUST fail because the code is permanently locked!
+    let sixthErr: unknown;
+    try {
+      await attackerApp.cloudSync.joinTeamWithInvite({
+        inviteInput: invite.inviteCode,
+        verificationPin: invite.verificationPin,
+        username: 'doni.spv',
+        password: 'PasswordDoni123',
+        overrideSupabaseUrl: SUPA_URL,
+        overrideSupabaseKey: SUPA_KEY,
+      });
+    } catch (err) {
+      sixthErr = err;
+    }
+    expect(sixthErr).toBeInstanceOf(AuthError);
+    expect((sixthErr as AuthError).details?.errorCode).toBe('INVITE_LOCKED');
+
+    // Owner immediately sees locked brute-force status in Overview
+    const overviewAfterLock = await ownerApp.cloudSync.getOwnerOverview(ownerCtx);
+    const lockedInvite = overviewAfterLock.invites.find((i) => i.invite_code === invite.inviteCode);
+    expect(lockedInvite?.failed_attempts).toBe(5);
+    expect(lockedInvite?.locked_at).toBeTruthy();
+    expect(lockedInvite?.is_revoked).toBe(true);
+
+    // Owner issues a fresh code; legitimate Supervisor joins cleanly using short XXXX-XXXX code + PIN
+    const freshInvite = await ownerApp.cloudSync.createTeamInvite(ownerCtx, supMember.id, {
+      expiresHours: 24,
+    });
+    expect(freshInvite.inviteCode).not.toBe(invite.inviteCode);
+
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const legitApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_pin_legit_${generateUuid()}`),
+      syncTransport: mockSupabase,
+    });
+    const joined = await legitApp.cloudSync.joinTeamWithInvite({
+      inviteInput: freshInvite.inviteCode,
+      verificationPin: freshInvite.verificationPin,
+      username: 'doni.spv',
+      password: 'PasswordDoni123',
+      overrideSupabaseUrl: SUPA_URL,
+      overrideSupabaseKey: SUPA_KEY,
+    });
+    expect(joined.role).toBe('supervisor');
+    expect(joined.businessName).toBe('Bakul Nusantara');
+
+    // Single-use protection: reusing the exact same code + PIN on another device is rejected!
+    await expect(
+      attackerApp.cloudSync.joinTeamWithInvite({
+        inviteInput: freshInvite.inviteCode,
+        verificationPin: freshInvite.verificationPin,
+        username: 'doni.spv',
+        password: 'PasswordDoni123',
+        overrideSupabaseUrl: SUPA_URL,
+        overrideSupabaseKey: SUPA_KEY,
+      }),
+    ).rejects.toThrow(AuthError);
+
+    await ownerApp.storage.close();
+    await attackerApp.storage.close();
+    await legitApp.storage.close();
+  });
 });
+

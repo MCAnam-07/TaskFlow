@@ -44,11 +44,15 @@ Panduan ini menjelaskan cara menghubungkan **TaskFlow UMKM** ke **Supabase (Free
    - Klik **Aktifkan Ruang Kerja Online Usaha Ini** → seluruh data usaha Anda langsung tersinkronisasi aman ke Supabase.
 3. Buka menu **Tim**:
    - Tambahkan anggota baru dengan peran sesuai kebutuhan (**Administrator**, **Supervisor**, **Staff Operasional**, atau **Viewer**).
-   - Klik tombol **Undang ke Perangkat Lain (Online)** pada kartu anggota → salin **Tautan Gabung 1-Klik** atau **Pesan WhatsApp** lalu kirim ke HP/Laptop staf.
+   - Klik tombol **Buat Kode Undangan Tim** pada kartu anggota → sistem menerbitkan pasangan dua lapis:
+     - **Kode Undangan ringkas** (`XXXX-XXXX`, 8 karakter tanpa huruf rancu, sekali pakai, default berlaku **24 jam** — dapat diatur 1 jam / 24 jam / 72 jam).
+     - **PIN Verifikasi 6 angka** yang disimpan dalam bentuk hash **SHA-256** di PostgreSQL Supabase dan **tidak pernah disisipkan ke URL**.
+   - Klik **Salin WA (Tanpa PIN — Paling Aman)** lalu kirim **PIN 6 angka** secara terpisah (chat kedua / telepon / langsung) untuk pertahanan data maksimal.
 
 ### B. Di Perangkat Anggota Tim (HP / Laptop Lain)
-1. Staf cukup klik **Tautan Gabung 1-Klik** (atau buka URL Vercel → pilih tab **Gabung Tim** → tempel kode `TFJOIN:...`).
-2. Staf membuat password lokal untuk perangkatnya sendiri lalu klik **Gabung & Sinkronkan Data Usaha**.
+1. Staf cukup buka **Tautan Gabung 1-Klik** (atau buka URL Vercel → pilih tab **Gabung Tim** → ketik kode 8 karakter `XXXX-XXXX` → klik **Cek Kode** untuk memverifikasi nama usaha & peran).
+2. Staf memasukkan **PIN Verifikasi 6 angka** dari Owner, membuat password lokal untuk perangkatnya sendiri, lalu klik **Gabung & Sinkronkan Data Usaha**.
+   - **Proteksi Brute-Force di Server:** Jika seseorang salah memasukkan PIN sebanyak **5 kali**, PostgreSQL Supabase otomatis **mengunci permanen** kode undangan tersebut (`Terkunci (Salah PIN)` terlihat di Pengaturan Owner) sehingga data usaha tetap aman meskipun kode bocor.
 3. Data usaha otomatis tertarik ke database lokal perangkat staf, dan menu serta izin tulis otomatis dibatasi persis sesuai **role** yang diberikan Owner:
    - **Viewer:** Hanya baca (*read-only*, ditolak database jika mencoba menulis).
    - **Staff:** Dapat mengerjakan tugas, checklist, catatan, pelanggan, pesanan penjualan, dan pergerakan stok, tetapi diblokir mengubah pengaturan usaha, anggota, keuangan, dan lisensi.

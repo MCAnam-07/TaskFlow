@@ -155,19 +155,30 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
     expect(devA.deviceKey).not.toBe(devB.deviceKey);
   });
 
-  test('auto-opens Gabung Tim tab and decodes ?join=TFJOIN:... invite link cleanly', async ({
+  test('auto-opens Gabung Tim tab for both short ?join=XXXX-XXXX verification code and legacy TFJOIN link cleanly', async ({
     page,
     viewport,
   }) => {
     test.skip((viewport?.width ?? 1280) < 1024, 'Run invite deep-link check on desktop project');
 
+    // 1. Short verification code link (/?join=K7M4-9P2X)
+    await page.goto('/?join=K7M4-9P2X');
+    await expect(page.getByRole('heading', { name: /Gabung Tim Usaha/i })).toBeVisible();
+    await expect(page.getByTestId('join-invite-input')).toHaveValue('K7M4-9P2X');
+    await expect(page.getByTestId('btn-preview-invite')).toBeVisible();
+    await expect(page.getByTestId('join-pin-input')).toBeVisible();
+    await expect(page.getByTestId('btn-join-team')).toBeVisible();
+    expect(page.url()).not.toContain('join=');
+
+    // 2. Legacy / BYO TFJOIN token link (still requires separate 6-digit PIN)
     const payload = {
       v: 1,
-      code: 'TF-TEST-9999',
+      code: 'K7M4-9P2X',
       business_name: 'Kopi Nusantara Online',
       member_name: 'Siti Kasir',
       username: 'siti.kasir',
       role: 'staff',
+      requires_pin: true,
       supabase_url: 'https://demo-umkm.supabase.co',
       supabase_key: 'sb_publishable_demo_key_123456',
     };
@@ -177,12 +188,14 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
     await page.goto(`/?join=${encodeURIComponent(token)}`);
 
     await expect(page.getByRole('heading', { name: /Gabung Tim Usaha/i })).toBeVisible();
-    await expect(page.getByText('Kopi Nusantara Online')).toBeVisible();
-    await expect(page.getByText('Siti Kasir')).toBeVisible();
+    await expect(page.getByTestId('join-invite-preview')).toContainText('Kopi Nusantara Online');
+    await expect(page.getByTestId('join-invite-preview')).toContainText('Siti Kasir');
     await expect(page.getByTestId('join-username-input')).toHaveValue('siti.kasir');
+    await expect(page.getByTestId('join-pin-input')).toBeVisible();
     await expect(page.getByTestId('btn-join-team')).toBeVisible();
     // Sensitive ?join= parameter should be stripped from the address bar
     expect(page.url()).not.toContain('join=');
   });
 });
+
 

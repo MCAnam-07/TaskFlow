@@ -92,12 +92,22 @@ CREATE TABLE IF NOT EXISTS public.taskflow_team_invites (
   target_job_title TEXT NOT NULL DEFAULT '',
   target_role TEXT NOT NULL CHECK (target_role IN ('owner', 'administrator', 'supervisor', 'staff', 'viewer')),
   created_by_user_id TEXT NOT NULL,
+  verification_pin_hash TEXT,
+  failed_attempts INT NOT NULL DEFAULT 0,
+  max_failed_attempts INT NOT NULL DEFAULT 5,
+  locked_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ NOT NULL,
   max_uses INT NOT NULL DEFAULT 1,
   used_count INT NOT NULL DEFAULT 0,
   is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Idempotent column upgrades for existing Supabase projects
+ALTER TABLE public.taskflow_team_invites ADD COLUMN IF NOT EXISTS verification_pin_hash TEXT;
+ALTER TABLE public.taskflow_team_invites ADD COLUMN IF NOT EXISTS failed_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE public.taskflow_team_invites ADD COLUMN IF NOT EXISTS max_failed_attempts INT NOT NULL DEFAULT 5;
+ALTER TABLE public.taskflow_team_invites ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_tf_team_invites_biz
   ON public.taskflow_team_invites (business_id, is_revoked, expires_at);
@@ -334,8 +344,10 @@ END;
 $$;
 
 -- ============================================================================
--- PUBLIC RPC 3: Owner / Admin creates a role-bound team invite
+-- PUBLIC RPC 3: Owner / Admin creates a role-bound verification code invite
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.tf_create_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT);
+
 CREATE OR REPLACE FUNCTION public.tf_create_invite(
   p_business_id TEXT,
   p_session_token TEXT,
@@ -348,8 +360,9 @@ CREATE OR REPLACE FUNCTION public.tf_create_invite(
   p_target_phone TEXT,
   p_target_job_title TEXT,
   p_target_role TEXT,
-  p_expires_hours INT DEFAULT 72,
-  p_max_uses INT DEFAULT 1
+  p_expires_hours INT DEFAULT 24,
+  p_max_uses INT DEFAULT 1,
+  p_verification_pin TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE PLPGSQL
@@ -359,6 +372,9 @@ AS $$
 DECLARE
   v_caller public.taskflow_sync_devices%ROWTYPE;
   v_expires TIMESTAMPTZ;
+  v_clean_code TEXT;
+  v_clean_pin TEXT;
+  v_pin_hash TEXT;
 BEGIN
   SELECT * INTO v_caller
   FROM public.taskflow_sync_devices
@@ -382,7 +398,22 @@ BEGIN
     RAISE EXCEPTION 'Role tujuan tidak valid.';
   END IF;
 
-  v_expires := NOW() + make_interval(hours => GREATEST(1, LEAST(coalesce(p_expires_hours, 72), 720)));
+  v_clean_code := upper(trim(coalesce(p_invite_code, '')));
+  IF length(v_clean_code) < 6 THEN
+    RAISE EXCEPTION 'Kode undangan tidak valid.';
+  END IF;
+
+  v_clean_pin := regexp_replace(coalesce(p_verification_pin, ''), '\s+', '', 'g');
+  IF v_clean_pin <> '' THEN
+    IF v_clean_pin !~ '^\d{6}$' THEN
+      RAISE EXCEPTION 'PIN verifikasi undangan harus terdiri dari 6 angka.';
+    END IF;
+    v_pin_hash := public.tf_hash_token(v_clean_code || ':' || v_clean_pin);
+  ELSE
+    v_pin_hash := NULL;
+  END IF;
+
+  v_expires := NOW() + make_interval(hours => GREATEST(1, LEAST(coalesce(p_expires_hours, 24), 720)));
 
   -- Upsert member record so server knows their authoritative role & active state
   INSERT INTO public.taskflow_sync_members (
@@ -406,31 +437,30 @@ BEGIN
   INSERT INTO public.taskflow_team_invites (
     invite_code, business_id, target_user_id, target_member_id, target_name,
     target_username, target_email, target_phone, target_job_title, target_role,
-    created_by_user_id, expires_at, max_uses, used_count, is_revoked
+    created_by_user_id, verification_pin_hash, failed_attempts, max_failed_attempts,
+    locked_at, expires_at, max_uses, used_count, is_revoked
   ) VALUES (
-    p_invite_code, p_business_id, p_target_user_id, p_target_member_id, p_target_name,
+    v_clean_code, p_business_id, p_target_user_id, p_target_member_id, p_target_name,
     coalesce(p_target_username, ''), coalesce(p_target_email, ''),
     coalesce(p_target_phone, ''), coalesce(p_target_job_title, 'Anggota'), p_target_role,
-    v_caller.user_id, v_expires, GREATEST(1, LEAST(coalesce(p_max_uses, 1), 10)), 0, FALSE
+    v_caller.user_id, v_pin_hash, 0, 5, NULL,
+    v_expires, GREATEST(1, LEAST(coalesce(p_max_uses, 1), 10)), 0, FALSE
   );
 
   RETURN jsonb_build_object(
     'ok', TRUE,
-    'invite_code', p_invite_code,
+    'invite_code', v_clean_code,
+    'requires_pin', v_pin_hash IS NOT NULL,
     'expires_at', v_expires
   );
 END;
 $$;
 
 -- ============================================================================
--- PUBLIC RPC 4: Team member redeems invite on another device
+-- PUBLIC RPC 3B: Safe preview of a short verification invite code (no data leaked)
 -- ============================================================================
-CREATE OR REPLACE FUNCTION public.tf_redeem_invite(
-  p_invite_code TEXT,
-  p_device_id TEXT,
-  p_device_name TEXT,
-  p_platform TEXT,
-  p_new_session_token TEXT
+CREATE OR REPLACE FUNCTION public.tf_preview_invite(
+  p_invite_code TEXT
 )
 RETURNS JSONB
 LANGUAGE PLPGSQL
@@ -438,34 +468,151 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 DECLARE
+  v_clean_code TEXT;
+  v_inv public.taskflow_team_invites%ROWTYPE;
+  v_ws public.taskflow_workspaces%ROWTYPE;
+  v_mem public.taskflow_sync_members%ROWTYPE;
+BEGIN
+  v_clean_code := upper(trim(coalesce(p_invite_code, '')));
+  SELECT * INTO v_inv
+  FROM public.taskflow_team_invites
+  WHERE invite_code = v_clean_code;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'NOT_FOUND', 'message', 'Kode undangan tidak ditemukan.');
+  END IF;
+
+  IF v_inv.locked_at IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'INVITE_LOCKED', 'message', 'Kode undangan ini terkunci otomatis karena terlalu banyak percobaan PIN salah. Minta kode baru ke Owner.');
+  END IF;
+
+  IF v_inv.is_revoked THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'REVOKED', 'message', 'Kode undangan ini telah dibatalkan oleh Owner.');
+  END IF;
+
+  IF v_inv.expires_at < NOW() THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'EXPIRED', 'message', 'Kode undangan sudah kedaluwarsa. Minta kode baru kepada Owner.');
+  END IF;
+
+  IF v_inv.used_count >= v_inv.max_uses THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'EXHAUSTED', 'message', 'Kode undangan ini sudah pernah digunakan. Minta kode baru kepada Owner.');
+  END IF;
+
+  SELECT * INTO v_ws
+  FROM public.taskflow_workspaces
+  WHERE business_id = v_inv.business_id;
+
+  SELECT * INTO v_mem
+  FROM public.taskflow_sync_members
+  WHERE business_id = v_inv.business_id
+    AND member_id = v_inv.target_member_id;
+
+  IF FOUND AND v_mem.is_active = FALSE THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'MEMBER_INACTIVE', 'message', 'Akun anggota ini sedang dinonaktifkan oleh Owner.');
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'invite_code', v_inv.invite_code,
+    'business_name', coalesce(v_ws.business_name, 'Workspace UMKM'),
+    'target_name', coalesce(v_mem.full_name, v_inv.target_name),
+    'target_username', coalesce(nullif(v_mem.username, ''), v_inv.target_username),
+    'target_role', coalesce(v_mem.role_code, v_inv.target_role),
+    'requires_pin', v_inv.verification_pin_hash IS NOT NULL,
+    'expires_at', v_inv.expires_at,
+    'remaining_attempts', GREATEST(0, coalesce(v_inv.max_failed_attempts, 5) - coalesce(v_inv.failed_attempts, 0))
+  );
+END;
+$$;
+
+-- ============================================================================
+-- PUBLIC RPC 4: Team member redeems invite with verification PIN + brute-force lock
+-- ============================================================================
+DROP FUNCTION IF EXISTS public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT);
+
+CREATE OR REPLACE FUNCTION public.tf_redeem_invite(
+  p_invite_code TEXT,
+  p_device_id TEXT,
+  p_device_name TEXT,
+  p_platform TEXT,
+  p_new_session_token TEXT,
+  p_verification_pin TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_clean_code TEXT;
+  v_clean_pin TEXT;
   v_inv public.taskflow_team_invites%ROWTYPE;
   v_ws public.taskflow_workspaces%ROWTYPE;
   v_mem public.taskflow_sync_members%ROWTYPE;
   v_effective_role TEXT;
+  v_next_failed INT;
+  v_max_failed INT;
 BEGIN
   IF length(coalesce(p_new_session_token, '')) < 24 THEN
     RAISE EXCEPTION 'Token sesi perangkat baru tidak valid.';
   END IF;
 
+  v_clean_code := upper(trim(coalesce(p_invite_code, '')));
   SELECT * INTO v_inv
   FROM public.taskflow_team_invites
-  WHERE invite_code = upper(trim(p_invite_code))
+  WHERE invite_code = v_clean_code
   FOR UPDATE;
 
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Kode undangan tidak ditemukan.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'NOT_FOUND', 'message', 'Kode undangan tidak ditemukan.');
+  END IF;
+
+  IF v_inv.locked_at IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'INVITE_LOCKED', 'message', 'Kode undangan ini terkunci permanen karena 5x kesalahan PIN verifikasi. Minta Owner menerbitkan kode baru.');
   END IF;
 
   IF v_inv.is_revoked THEN
-    RAISE EXCEPTION 'Kode undangan ini telah dibatalkan oleh Owner.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'REVOKED', 'message', 'Kode undangan ini telah dibatalkan oleh Owner.');
   END IF;
 
   IF v_inv.expires_at < NOW() THEN
-    RAISE EXCEPTION 'Kode undangan sudah kedaluwarsa. Minta kode baru kepada Owner.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'EXPIRED', 'message', 'Kode undangan sudah kedaluwarsa. Minta kode baru kepada Owner.');
   END IF;
 
   IF v_inv.used_count >= v_inv.max_uses THEN
-    RAISE EXCEPTION 'Kode undangan ini sudah pernah digunakan. Minta kode baru kepada Owner.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'EXHAUSTED', 'message', 'Kode undangan ini sudah pernah digunakan. Minta kode baru kepada Owner.');
+  END IF;
+
+  -- Enforce 6-digit verification PIN with persistent brute-force counter (commits on JSON return!)
+  IF v_inv.verification_pin_hash IS NOT NULL THEN
+    v_clean_pin := regexp_replace(coalesce(p_verification_pin, ''), '\s+', '', 'g');
+    IF v_clean_pin = '' OR public.tf_hash_token(v_inv.invite_code || ':' || v_clean_pin) <> v_inv.verification_pin_hash THEN
+      v_max_failed := GREATEST(1, coalesce(v_inv.max_failed_attempts, 5));
+      v_next_failed := coalesce(v_inv.failed_attempts, 0) + 1;
+      IF v_next_failed >= v_max_failed THEN
+        UPDATE public.taskflow_team_invites
+        SET failed_attempts = v_next_failed,
+            is_revoked = TRUE,
+            locked_at = NOW()
+        WHERE invite_code = v_inv.invite_code;
+        RETURN jsonb_build_object(
+          'ok', FALSE,
+          'error_code', 'INVITE_LOCKED',
+          'remaining_attempts', 0,
+          'message', 'PIN verifikasi salah terlalu banyak (5x). Demi keamanan data usaha, kode undangan ini langsung dikunci permanen — minta Owner membuat kode baru.'
+        );
+      ELSE
+        UPDATE public.taskflow_team_invites
+        SET failed_attempts = v_next_failed
+        WHERE invite_code = v_inv.invite_code;
+        RETURN jsonb_build_object(
+          'ok', FALSE,
+          'error_code', 'INVALID_PIN',
+          'remaining_attempts', v_max_failed - v_next_failed,
+          'message', format('PIN verifikasi 6 angka salah. Sisa percobaan: %s kali sebelum kode dikunci otomatis.', v_max_failed - v_next_failed)
+        );
+      END IF;
+    END IF;
   END IF;
 
   SELECT * INTO v_ws
@@ -473,7 +620,7 @@ BEGIN
   WHERE business_id = v_inv.business_id;
 
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'Ruang kerja usaha tidak ditemukan di server.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'WORKSPACE_MISSING', 'message', 'Ruang kerja usaha tidak ditemukan di server.');
   END IF;
 
   SELECT * INTO v_mem
@@ -482,7 +629,7 @@ BEGIN
     AND member_id = v_inv.target_member_id;
 
   IF FOUND AND v_mem.is_active = FALSE THEN
-    RAISE EXCEPTION 'Akun anggota ini sedang dinonaktifkan oleh Owner.';
+    RETURN jsonb_build_object('ok', FALSE, 'error_code', 'MEMBER_INACTIVE', 'message', 'Akun anggota ini sedang dinonaktifkan oleh Owner.');
   END IF;
 
   v_effective_role := coalesce(v_mem.role_code, v_inv.target_role);
@@ -890,6 +1037,10 @@ BEGIN
         'max_uses', i.max_uses,
         'used_count', i.used_count,
         'is_revoked', i.is_revoked,
+        'requires_pin', (i.verification_pin_hash IS NOT NULL),
+        'failed_attempts', coalesce(i.failed_attempts, 0),
+        'max_failed_attempts', coalesce(i.max_failed_attempts, 5),
+        'locked_at', i.locked_at,
         'created_at', i.created_at
       )
       ORDER BY i.created_at DESC
@@ -1035,8 +1186,9 @@ $$;
 -- Grant execute ONLY on the vetted RPC entry points
 GRANT EXECUTE ON FUNCTION public.tf_ping() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_register_workspace(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tf_create_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_create_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_preview_invite(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_push_changes(TEXT, TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_pull_changes(TEXT, TEXT, BIGINT, INT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_overview(TEXT, TEXT) TO anon, authenticated;

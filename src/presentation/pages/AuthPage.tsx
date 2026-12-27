@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import type { AccountRecoveryLookup } from '@/application/services/auth.service';
-import { decodeTeamInviteToken } from '@/application/services/cloud-sync.service';
+import {
+  decodeTeamInviteToken,
+  normalizeInviteCodeInput,
+  type TeamInvitePreview,
+} from '@/application/services/cloud-sync.service';
 import { BUSINESS_CATEGORIES, INDONESIA_TIMEZONES } from '@/domain/constants/templates';
 import type { BusinessCategory } from '@/domain/entities/types';
 import { DomainError } from '@/domain/errors/domain-errors';
@@ -54,8 +58,11 @@ export const AuthPage: React.FC = () => {
   const [timezone, setTimezone] = React.useState('Asia/Makassar');
   const [setup2faAfterRegister, setSetup2faAfterRegister] = React.useState(false);
 
-  // Online Join Team fields (Supabase multi-device)
+  // Online Join Team fields (Verification Code + 6-digit PIN)
   const [joinCode, setJoinCode] = React.useState('');
+  const [joinPin, setJoinPin] = React.useState('');
+  const [joinServerPreview, setJoinServerPreview] = React.useState<TeamInvitePreview | null>(null);
+  const [joinCheckingCode, setJoinCheckingCode] = React.useState(false);
   const [joinFullName, setJoinFullName] = React.useState('');
   const [joinUsername, setJoinUsername] = React.useState('');
   const [joinPassword, setJoinPassword] = React.useState('');
@@ -78,14 +85,14 @@ export const AuthPage: React.FC = () => {
   const [recLegacyEmail, setRecLegacyEmail] = React.useState('');
   const [recNewPassPin, setRecNewPassPin] = React.useState('');
 
-  // Detect ?join=TFJOIN:... link OR Supabase Magic Link #access_token=... on load
+  // Detect ?join=K7M4-9P2X or ?join=TFJOIN:... link OR Supabase Magic Link #access_token=... on load
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const joinParam = params.get('join');
     if (joinParam) {
-      setJoinCode(joinParam);
       const decoded = decodeTeamInviteToken(joinParam);
+      setJoinCode(decoded ? joinParam : normalizeInviteCodeInput(joinParam));
       if (decoded) {
         if (decoded.member_name) setJoinFullName(decoded.member_name);
         if (decoded.username) setJoinUsername(decoded.username);
@@ -97,6 +104,19 @@ export const AuthPage: React.FC = () => {
         window.history.replaceState({}, '', url.pathname + url.search + url.hash);
       } catch {
         // Ignore history restrictions
+      }
+      // Best-effort silent server preview when Supabase is configured
+      if (container) {
+        void container.cloudSync
+          .previewTeamInvite(joinParam)
+          .then((prev) => {
+            setJoinServerPreview(prev);
+            if (prev.memberName) setJoinFullName((curr) => curr || prev.memberName);
+            if (prev.username) setJoinUsername((curr) => curr || prev.username);
+          })
+          .catch(() => {
+            // Offline or manual BYO Supabase needed — offline preview/manual form still works
+          });
       }
       return;
     }
@@ -136,7 +156,7 @@ export const AuthPage: React.FC = () => {
     setMode((prev) => (prev === 'recover' || prev === 'join' ? prev : hasUsers ? 'login' : 'register'));
   }, [hasUsers, container]);
 
-  const joinPreview = React.useMemo(
+  const joinDecodedToken = React.useMemo(
     () => (joinCode.trim() ? decodeTeamInviteToken(joinCode) : null),
     [joinCode],
   );
@@ -215,6 +235,34 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handlePreviewInvite = async () => {
+    if (!container || !joinCode.trim()) return;
+    setError(null);
+    setInfoMsg(null);
+    setJoinCheckingCode(true);
+    try {
+      const prev = await container.cloudSync.previewTeamInvite(joinCode, {
+        overrideSupabaseUrl: joinSupaUrl.trim() || undefined,
+        overrideSupabaseKey: joinSupaKey.trim() || undefined,
+      });
+      setJoinServerPreview(prev);
+      if (prev.memberName && !joinFullName) setJoinFullName(prev.memberName);
+      if (prev.username && !joinUsername) setJoinUsername(prev.username);
+      setInfoMsg(
+        `Kode valid untuk usaha "${prev.businessName}" (${ROLE_LABELS[prev.role]}). ${
+          prev.requiresPin
+            ? 'Masukkan PIN Verifikasi 6 angka dari Owner lalu buat password lokal Anda.'
+            : 'Lengkapi username & password lokal lalu klik Gabung.'
+        }`,
+      );
+    } catch (err) {
+      setJoinServerPreview(null);
+      setError(err instanceof Error ? err.message : 'Kode undangan tidak dapat diverifikasi.');
+    } finally {
+      setJoinCheckingCode(false);
+    }
+  };
+
   const handleJoinTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!container) return;
@@ -224,6 +272,7 @@ export const AuthPage: React.FC = () => {
     try {
       const res = await container.cloudSync.joinTeamWithInvite({
         inviteInput: joinCode,
+        verificationPin: joinPin,
         username: joinUsername,
         password: joinPassword,
         fullName: joinFullName || undefined,
@@ -911,47 +960,99 @@ export const AuthPage: React.FC = () => {
               <form onSubmit={(e) => void handleJoinTeam(e)} className="space-y-3.5">
                 <div>
                   <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <Users className="h-5 w-5 text-[#20A88A]" /> Gabung Tim Usaha (Online)
+                    <Users className="h-5 w-5 text-[#20A88A]" /> Gabung Tim Usaha (Kode Verifikasi)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Tempel <strong>Kode Undangan (<code>TFJOIN:...</code>)</strong> yang dikirim oleh Owner usaha untuk menyambungkan perangkat ini sesuai peran Anda.
+                    Masukkan <strong>Kode Undangan (<code>XXXX-XXXX</code>)</strong> dan{' '}
+                    <strong>PIN Verifikasi 6 angka</strong> dari Owner untuk menyambungkan perangkat ini sesuai peran Anda.
                   </p>
                 </div>
 
                 <div>
-                  <Label htmlFor="join-code">Kode Undangan Tim (TFJOIN:...) *</Label>
-                  <textarea
-                    id="join-code"
-                    data-testid="join-invite-input"
-                    rows={3}
-                    value={joinCode}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setJoinCode(val);
-                      const dec = decodeTeamInviteToken(val);
-                      if (dec) {
-                        if (dec.member_name && !joinFullName) setJoinFullName(dec.member_name);
-                        if (dec.username && !joinUsername) setJoinUsername(dec.username);
-                      }
-                    }}
-                    placeholder="Tempel kode TFJOIN:... atau pesan WhatsApp undangan dari Owner"
-                    className="w-full rounded-lg border border-input bg-card p-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    required
-                  />
+                  <Label htmlFor="join-code">Kode Undangan Tim *</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="join-code"
+                      data-testid="join-invite-input"
+                      value={joinCode}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setJoinCode(val);
+                        setJoinServerPreview(null);
+                        const dec = decodeTeamInviteToken(val);
+                        if (dec) {
+                          if (dec.member_name && !joinFullName) setJoinFullName(dec.member_name);
+                          if (dec.username && !joinUsername) setJoinUsername(dec.username);
+                        }
+                      }}
+                      placeholder="Contoh: K7M4-9P2X (atau tempel kode TFJOIN)"
+                      className="font-mono text-sm tracking-wider"
+                      required
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      data-testid="btn-preview-invite"
+                      disabled={joinCheckingCode || !joinCode.trim()}
+                      onClick={() => void handlePreviewInvite()}
+                    >
+                      {joinCheckingCode ? 'Mengecek...' : 'Cek Kode'}
+                    </Button>
+                  </div>
                 </div>
 
-                {joinPreview && (
-                  <div className="rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/50 dark:bg-[#123d35]/40 p-3 text-xs space-y-1">
+                {(joinServerPreview || joinDecodedToken) && (
+                  <div
+                    data-testid="join-invite-preview"
+                    className="rounded-lg border border-[#20A88A]/40 bg-[#DFF5EF]/50 dark:bg-[#123d35]/40 p-3 text-xs space-y-1"
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-foreground">{joinPreview.business_name}</span>
-                      <Badge variant="teal">{ROLE_LABELS[joinPreview.role]}</Badge>
+                      <span className="font-bold text-foreground">
+                        {joinServerPreview?.businessName ?? joinDecodedToken?.business_name}
+                      </span>
+                      <Badge variant="teal">
+                        {ROLE_LABELS[joinServerPreview?.role ?? joinDecodedToken?.role ?? 'staff']}
+                      </Badge>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Anggota: <strong>{joinPreview.member_name}</strong> • Kode:{' '}
-                      <span className="font-mono">{joinPreview.code}</span>
+                      Anggota:{' '}
+                      <strong>{joinServerPreview?.memberName ?? joinDecodedToken?.member_name}</strong> • Kode:{' '}
+                      <span className="font-mono font-semibold">
+                        {joinServerPreview?.inviteCode ?? joinDecodedToken?.code}
+                      </span>
                     </p>
+                    {joinServerPreview && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Status Keamanan:{' '}
+                        <strong>
+                          {joinServerPreview.requiresPin
+                            ? `Wajib PIN Verifikasi 6 angka (sisa ${joinServerPreview.remainingAttempts}x percobaan)`
+                            : 'Undangan standar'}
+                        </strong>
+                      </p>
+                    )}
                   </div>
                 )}
+
+                <div>
+                  <Label htmlFor="join-pin" className="flex items-center gap-1.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#20A88A]" /> PIN Verifikasi 6 Angka dari Owner *
+                  </Label>
+                  <Input
+                    id="join-pin"
+                    data-testid="join-pin-input"
+                    inputMode="numeric"
+                    maxLength={7}
+                    value={joinPin}
+                    onChange={(e) => setJoinPin(e.target.value)}
+                    placeholder="Contoh: 482916"
+                    className="font-mono text-base tracking-[0.25em]"
+                    required={joinServerPreview ? joinServerPreview.requiresPin : true}
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    PIN tidak pernah disertakan pada tautan. Salah 5x otomatis mengunci kode undangan demi keamanan data usaha.
+                  </p>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>

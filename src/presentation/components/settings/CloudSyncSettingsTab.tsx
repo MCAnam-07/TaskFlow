@@ -498,7 +498,10 @@ export const CloudSyncSettingsTab: React.FC = () => {
                 invites.slice(0, 10).map((inv) => {
                   const expired = new Date(inv.expires_at).getTime() < Date.now();
                   const exhausted = inv.used_count >= inv.max_uses;
-                  const active = !inv.is_revoked && !expired && !exhausted;
+                  const locked = Boolean(inv.locked_at);
+                  const active = !inv.is_revoked && !expired && !exhausted && !locked;
+                  const failedCount = inv.failed_attempts ?? 0;
+                  const maxFailed = inv.max_failed_attempts ?? 5;
                   return (
                     <div
                       key={inv.invite_code}
@@ -514,17 +517,21 @@ export const CloudSyncSettingsTab: React.FC = () => {
                         <p className="text-[11px] text-muted-foreground">
                           Peran: {ROLE_LABELS[inv.target_role]} • Dipakai: {inv.used_count}/{inv.max_uses} •
                           Exp: {formatDateTime(inv.expires_at, tz)}
+                          {inv.requires_pin ? ' • PIN 6 Angka' : ''}
+                          {failedCount > 0 ? ` • Salah PIN: ${failedCount}/${maxFailed}` : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant={active ? 'teal' : 'neutral'}>
-                          {inv.is_revoked
-                            ? 'Dibatalkan'
-                            : exhausted
-                              ? 'Terpakai'
-                              : expired
-                                ? 'Kedaluwarsa'
-                                : 'Aktif'}
+                        <Badge variant={locked ? 'destructive' : active ? 'teal' : 'neutral'}>
+                          {locked
+                            ? 'Terkunci (Salah PIN)'
+                            : inv.is_revoked
+                              ? 'Dibatalkan'
+                              : exhausted
+                                ? 'Terpakai'
+                                : expired
+                                  ? 'Kedaluwarsa'
+                                  : 'Aktif'}
                         </Badge>
                         {active && (
                           <Button

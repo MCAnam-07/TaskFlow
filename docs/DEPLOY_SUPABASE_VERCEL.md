@@ -70,3 +70,41 @@ Panduan ini menjelaskan cara menghubungkan **TaskFlow UMKM** ke **Supabase (Free
    - *(Opsional agar inbox menampilkan kode OTP 6 digit langsung selain tautan Magic Link)*: buka **Authentication → Email Templates → Magic Link**, tambahkan baris `<p>Kode OTP verifikasi Anda: <strong>{{ .Token }}</strong></p>` lalu simpan.
    - Akun lama yang sebelumnya dibuat tanpa email dapat menambahkan email kapan saja melalui **Pengaturan → Keamanan, Email & 2FA**, atau memulihkan akun melalui **Lupa Password / Kendala Masuk?** memakai 2FAS Auth, Verifikasi Email, maupun PIN Lokal (khusus akun lama).
 
+---
+
+## 6. Notifikasi Pengingat Latar Belakang (Android APK & Web Push PWA/Vercel)
+
+- **Android APK (Offline & Tertutup Total):** Otomatis bekerja 100% offline memakai AlarmManager OS Android (`POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`, `allowWhileIdle: true`). Cukup izinkan notifikasi di **Pengaturan → Notifikasi & Pengingat**.
+- **Web PWA (Tab Terbuka / Di-minimize):** Bekerja 100% offline melalui Service Worker `showNotification` + pengecekan berkala otomatis.
+- **Web Push Saat Browser Ditutup Total (Opsional, Gratis \$0 di Supabase Free Tier):**
+  1. Jalankan ulang [`supabase/schema.sql`](../supabase/schema.sql) di Supabase SQL Editor (membuat tabel `taskflow_push_subscriptions` & `taskflow_scheduled_pushes` + 6 RPC aman).
+  2. Buat pasangan kunci VAPID standar RFC 8292 di terminal lokal:
+     ```bash
+     npm run push:vapid
+     ```
+  3. Tambahkan **`VITE_VAPID_PUBLIC_KEY`** ke **Vercel → Environment Variables** lalu redeploy (JANGAN masukkan Private Key ke Vercel!).
+  4. Pasang secret & deploy Edge Function [`supabase/functions/send-push-reminders/index.ts`](../supabase/functions/send-push-reminders/index.ts):
+     ```bash
+     npx supabase secrets set VAPID_PUBLIC_KEY="..." VAPID_PRIVATE_KEY="..." VAPID_SUBJECT="mailto:owner@usahaanda.id" PUSH_CRON_SECRET="..."
+     npx supabase functions deploy send-push-reminders --no-verify-jwt
+     ```
+  5. Jadwalkan pemanggilan otomatis setiap 1 menit di **Supabase SQL Editor** (aktifkan ekstensi `pg_cron` & `pg_net` di Dashboard → Database → Extensions):
+     ```sql
+     SELECT cron.schedule(
+       'taskflow-push-reminders-every-min',
+       '* * * * *',
+       $$
+       SELECT net.http_post(
+         url := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-push-reminders',
+         headers := jsonb_build_object(
+           'Content-Type', 'application/json',
+           'Authorization', 'Bearer <PUSH_CRON_SECRET>'
+         ),
+         body := '{}'::jsonb
+       );
+       $$
+     );
+     ```
+  6. Di aplikasi Web PWA (Vercel), buka **Pengaturan → Notifikasi & Pengingat → Aktifkan Web Push Latar Belakang**.
+
+

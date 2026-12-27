@@ -13,6 +13,7 @@ import { ExportService } from '@/application/services/export.service';
 import { FinanceService } from '@/application/services/finance.service';
 import { InventoryService } from '@/application/services/inventory.service';
 import { LicenseService } from '@/application/services/license.service';
+import { NotificationService } from '@/application/services/notification.service';
 import { ProcurementService } from '@/application/services/procurement.service';
 import { ProjectService } from '@/application/services/project.service';
 import { SalesService } from '@/application/services/sales.service';
@@ -49,6 +50,7 @@ export interface AppContainer {
   backup: BackupService;
   license: LicenseService;
   cloudSync: CloudSyncService;
+  notifications: NotificationService;
 }
 
 let singletonPromise: Promise<AppContainer> | null = null;
@@ -98,6 +100,9 @@ export async function createAppContainer(options?: {
     seed,
     options?.syncTransport,
   );
+  const notifications = new NotificationService(storage, platform, cloudSync);
+  calendar.setNotificationService(notifications);
+  tasks.setNotificationService(notifications);
 
   return {
     storage,
@@ -123,6 +128,7 @@ export async function createAppContainer(options?: {
     backup,
     license,
     cloudSync,
+    notifications,
   };
 }
 

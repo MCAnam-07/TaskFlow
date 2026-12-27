@@ -1043,3 +1043,346 @@ GRANT EXECUTE ON FUNCTION public.tf_owner_overview(TEXT, TEXT) TO anon, authenti
 GRANT EXECUTE ON FUNCTION public.tf_owner_revoke_device(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_update_member_access(TEXT, TEXT, TEXT, TEXT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_revoke_invite(TEXT, TEXT, TEXT) TO anon, authenticated;
+
+-- ============================================================================
+-- SECTION 6: WEB PUSH BACKGROUND REMINDERS (CLOSED-BROWSER PWA VIA VAPID)
+-- ============================================================================
+
+-- 6. Push Subscriptions (Per-device browser PushManager endpoints)
+CREATE TABLE IF NOT EXISTS public.taskflow_push_subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id TEXT NOT NULL REFERENCES public.taskflow_workspaces(business_id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tf_push_subs_biz_member
+  ON public.taskflow_push_subscriptions (business_id, member_id, is_active);
+
+-- 7. Scheduled Push Reminders Queue (Idempotent per business_id + source_key)
+CREATE TABLE IF NOT EXISTS public.taskflow_scheduled_pushes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  business_id TEXT NOT NULL REFERENCES public.taskflow_workspaces(business_id) ON DELETE CASCADE,
+  source_key TEXT NOT NULL,
+  target_member_id TEXT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  route TEXT NOT NULL DEFAULT 'calendar',
+  entity_id TEXT,
+  scheduled_for TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'sent', 'cancelled', 'failed')),
+  attempts INT NOT NULL DEFAULT 0,
+  sent_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (business_id, source_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tf_sched_push_due
+  ON public.taskflow_scheduled_pushes (status, scheduled_for);
+
+ALTER TABLE public.taskflow_push_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.taskflow_scheduled_pushes ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.taskflow_push_subscriptions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.taskflow_scheduled_pushes FROM PUBLIC, anon, authenticated;
+
+-- ============================================================================
+-- PUBLIC RPC 11: Register or refresh a device's Web Push subscription
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_upsert_push_subscription(
+  p_business_id TEXT,
+  p_session_token TEXT,
+  p_endpoint TEXT,
+  p_p256dh TEXT,
+  p_auth TEXT,
+  p_user_agent TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token)
+    AND is_revoked = FALSE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak valid atau perangkat telah dicabut.';
+  END IF;
+
+  INSERT INTO public.taskflow_push_subscriptions (
+    business_id, device_id, user_id, member_id, endpoint, p256dh, auth, user_agent, is_active, updated_at
+  ) VALUES (
+    p_business_id, v_device.device_id, v_device.user_id, v_device.member_id,
+    trim(p_endpoint), trim(p_p256dh), trim(p_auth), left(coalesce(p_user_agent, ''), 200), TRUE, NOW()
+  )
+  ON CONFLICT (endpoint) DO UPDATE
+    SET business_id = EXCLUDED.business_id,
+        device_id = EXCLUDED.device_id,
+        user_id = EXCLUDED.user_id,
+        member_id = EXCLUDED.member_id,
+        p256dh = EXCLUDED.p256dh,
+        auth = EXCLUDED.auth,
+        user_agent = EXCLUDED.user_agent,
+        is_active = TRUE,
+        updated_at = NOW();
+
+  RETURN jsonb_build_object('ok', TRUE, 'device_id', v_device.device_id);
+END;
+$$;
+
+-- ============================================================================
+-- PUBLIC RPC 12: Disable / delete a device's Web Push subscription
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_delete_push_subscription(
+  p_business_id TEXT,
+  p_session_token TEXT,
+  p_endpoint TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token);
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak ditemukan.';
+  END IF;
+
+  IF p_endpoint IS NOT NULL AND trim(p_endpoint) <> '' THEN
+    DELETE FROM public.taskflow_push_subscriptions
+    WHERE business_id = p_business_id
+      AND device_id = v_device.device_id
+      AND endpoint = trim(p_endpoint);
+  ELSE
+    DELETE FROM public.taskflow_push_subscriptions
+    WHERE business_id = p_business_id
+      AND device_id = v_device.device_id;
+  END IF;
+
+  RETURN jsonb_build_object('ok', TRUE);
+END;
+$$;
+
+-- ============================================================================
+-- PUBLIC RPC 13: Enqueue or update a scheduled Web Push reminder (idempotent)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_enqueue_push_reminder(
+  p_business_id TEXT,
+  p_session_token TEXT,
+  p_source_key TEXT,
+  p_target_member_id TEXT,
+  p_title TEXT,
+  p_body TEXT,
+  p_route TEXT DEFAULT 'calendar',
+  p_entity_id TEXT DEFAULT NULL,
+  p_scheduled_for TIMESTAMPTZ DEFAULT NOW()
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+  v_member public.taskflow_sync_members%ROWTYPE;
+  v_effective_role TEXT;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token)
+    AND is_revoked = FALSE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak valid atau perangkat telah dicabut.';
+  END IF;
+
+  SELECT * INTO v_member
+  FROM public.taskflow_sync_members
+  WHERE business_id = p_business_id
+    AND member_id = v_device.member_id;
+
+  IF FOUND AND v_member.is_active = FALSE THEN
+    RAISE EXCEPTION 'Anggota sudah dinonaktifkan.';
+  END IF;
+
+  v_effective_role := coalesce(v_member.role_code, v_device.role_code);
+  IF v_effective_role = 'viewer' THEN
+    RAISE EXCEPTION 'Peran Viewer hanya memiliki akses baca.';
+  END IF;
+
+  INSERT INTO public.taskflow_scheduled_pushes (
+    business_id, source_key, target_member_id, title, body, route, entity_id,
+    scheduled_for, status, attempts, sent_at, last_error, updated_at
+  ) VALUES (
+    p_business_id, trim(p_source_key), p_target_member_id,
+    left(trim(p_title), 160), left(trim(p_body), 400),
+    coalesce(nullif(trim(p_route), ''), 'calendar'), p_entity_id,
+    p_scheduled_for, 'pending', 0, NULL, NULL, NOW()
+  )
+  ON CONFLICT (business_id, source_key) DO UPDATE
+    SET target_member_id = EXCLUDED.target_member_id,
+        title = EXCLUDED.title,
+        body = EXCLUDED.body,
+        route = EXCLUDED.route,
+        entity_id = EXCLUDED.entity_id,
+        scheduled_for = EXCLUDED.scheduled_for,
+        status = CASE
+          WHEN public.taskflow_scheduled_pushes.status = 'sent'
+           AND public.taskflow_scheduled_pushes.scheduled_for = EXCLUDED.scheduled_for
+          THEN 'sent'
+          ELSE 'pending'
+        END,
+        attempts = CASE
+          WHEN public.taskflow_scheduled_pushes.scheduled_for <> EXCLUDED.scheduled_for THEN 0
+          ELSE public.taskflow_scheduled_pushes.attempts
+        END,
+        last_error = NULL,
+        updated_at = NOW();
+
+  RETURN jsonb_build_object('ok', TRUE, 'source_key', trim(p_source_key));
+END;
+$$;
+
+-- ============================================================================
+-- PUBLIC RPC 14: Cancel a queued Web Push reminder (when task completed/dismissed)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_cancel_push_reminder(
+  p_business_id TEXT,
+  p_session_token TEXT,
+  p_source_key TEXT
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token)
+    AND is_revoked = FALSE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak valid.';
+  END IF;
+
+  UPDATE public.taskflow_scheduled_pushes
+  SET status = 'cancelled', updated_at = NOW()
+  WHERE business_id = p_business_id
+    AND source_key = trim(p_source_key)
+    AND status IN ('pending', 'processing');
+
+  RETURN jsonb_build_object('ok', TRUE, 'source_key', trim(p_source_key));
+END;
+$$;
+
+-- ============================================================================
+-- PUBLIC RPC 15: Inspect Web Push queue summary for current business
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_list_push_status(
+  p_business_id TEXT,
+  p_session_token TEXT
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+  v_subs INT := 0;
+  v_pending INT := 0;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token)
+    AND is_revoked = FALSE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak valid.';
+  END IF;
+
+  SELECT count(*) INTO v_subs
+  FROM public.taskflow_push_subscriptions
+  WHERE business_id = p_business_id AND is_active = TRUE;
+
+  SELECT count(*) INTO v_pending
+  FROM public.taskflow_scheduled_pushes
+  WHERE business_id = p_business_id AND status = 'pending';
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'active_subscriptions', v_subs,
+    'pending_pushes', v_pending
+  );
+END;
+$$;
+
+-- ============================================================================
+-- SERVICE-ROLE ONLY WORKER RPC: Atomically claim due push reminders (SKIP LOCKED)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_claim_due_push_reminders(p_limit INT DEFAULT 50)
+RETURNS SETOF public.taskflow_scheduled_pushes
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  RETURN QUERY
+  WITH due AS (
+    SELECT id
+    FROM public.taskflow_scheduled_pushes
+    WHERE status = 'pending'
+      AND scheduled_for <= NOW()
+      AND attempts < 3
+    ORDER BY scheduled_for ASC
+    LIMIT greatest(1, least(coalesce(p_limit, 50), 100))
+    FOR UPDATE SKIP LOCKED
+  )
+  UPDATE public.taskflow_scheduled_pushes q
+  SET status = 'processing',
+      attempts = q.attempts + 1,
+      updated_at = NOW()
+  FROM due
+  WHERE q.id = due.id
+  RETURNING q.*;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.tf_upsert_push_subscription(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_delete_push_subscription(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_enqueue_push_reminder(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_cancel_push_reminder(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_list_push_status(TEXT, TEXT) TO anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.tf_claim_due_push_reminders(INT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_claim_due_push_reminders(INT) TO service_role;
+

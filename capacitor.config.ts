@@ -22,7 +22,7 @@ const config: CapacitorConfig = {
     LocalNotifications: {
       smallIcon: 'ic_stat_taskflow',
       iconColor: '#20A88A',
-      sound: 'default',
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
     },
   },
 };

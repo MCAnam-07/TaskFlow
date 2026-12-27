@@ -49,10 +49,11 @@ import {
 } from '@/presentation/components/ui/primitives';
 import { AccountSecuritySettingsTab } from '@/presentation/components/settings/AccountSecuritySettingsTab';
 import { CloudSyncSettingsTab } from '@/presentation/components/settings/CloudSyncSettingsTab';
+import { NotificationSettingsTab } from '@/presentation/components/settings/NotificationSettingsTab';
 import { formatDate, formatDateTime } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
 
-type SettingsTab = 'business' | 'sync' | 'security' | 'backup' | 'license' | 'audit';
+type SettingsTab = 'business' | 'sync' | 'notifications' | 'security' | 'backup' | 'license' | 'audit';
 
 export const SettingsPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
@@ -394,6 +395,7 @@ export const SettingsPage: React.FC = () => {
           [
             { key: 'business', label: 'Profil & Multi-Usaha' },
             { key: 'sync', label: 'Sinkronisasi Online (Supabase)' },
+            { key: 'notifications', label: 'Notifikasi & Pengingat' },
             { key: 'security', label: 'Keamanan, Email & 2FA' },
             { key: 'backup', label: 'Backup & Restore' },
             { key: 'license', label: 'Lisensi Offline' },
@@ -506,6 +508,8 @@ export const SettingsPage: React.FC = () => {
             </CardContent>
           </Card>
         </div>
+      ) : tab === 'notifications' ? (
+        <NotificationSettingsTab onOpenSyncTab={() => setTab('sync')} />
       ) : tab === 'security' ? (
         <AccountSecuritySettingsTab onOpenSyncTab={() => setTab('sync')} />
       ) : tab === 'backup' ? (

@@ -9,9 +9,11 @@ import { assertPermission, type AuthContext } from '@/domain/permissions/rbac';
 import type { PlatformAdapter } from '@/domain/ports/platform.port';
 import type { StorageAdapter } from '@/domain/ports/storage.port';
 import { createEventSchema, parseOrThrow } from '@/domain/schemas/validation';
+import { stableNotificationId } from '@/infrastructure/platform/platform.adapter';
 import { TenantRepository } from '@/infrastructure/repositories/base.repository';
 import { nowIso } from '@/presentation/lib/utils';
 import type { AuditService } from './audit.service';
+import type { NotificationService } from './notification.service';
 
 export interface UnifiedCalendarItem {
   id: string;
@@ -34,6 +36,7 @@ export class CalendarService {
   private readonly projectRepo: TenantRepository<'projects'>;
   private readonly auditService: AuditService;
   private readonly platform: PlatformAdapter;
+  private notificationService: NotificationService | null = null;
 
   constructor(
     storage: StorageAdapter,
@@ -48,6 +51,10 @@ export class CalendarService {
     this.projectRepo = new TenantRepository(storage, 'projects');
     this.auditService = auditService;
     this.platform = platform;
+  }
+
+  public setNotificationService(service: NotificationService): void {
+    this.notificationService = service;
   }
 
   public async listCalendars(ctx: AuthContext): Promise<CalendarEntity[]> {
@@ -213,14 +220,22 @@ export class CalendarService {
       target_member_id: input.target_member_id ?? ctx.memberId,
     });
 
-    const remindDate = new Date(input.remind_at);
-    if (!Number.isNaN(remindDate.getTime()) && remindDate.getTime() > Date.now()) {
-      await this.platform.scheduleLocalNotification({
-        id: Math.floor(Math.random() * 1_000_000) + 1000,
-        title: created.title,
-        body: created.message || 'Pengingat dari TaskFlow UMKM',
-        scheduleAt: remindDate,
-      });
+    if (this.notificationService) {
+      await this.notificationService.scheduleReminderAlarm(ctx, created);
+    } else {
+      const remindDate = new Date(input.remind_at);
+      if (!Number.isNaN(remindDate.getTime()) && remindDate.getTime() > Date.now()) {
+        await this.platform.scheduleLocalNotification({
+          id: stableNotificationId(`reminder:${created.id}`),
+          title: created.title,
+          body: created.message || 'Pengingat dari TaskFlow UMKM',
+          scheduleAt: remindDate,
+          tag: `reminder:${created.id}`,
+          route: created.linked_entity_type === 'task' ? 'productivity' : 'calendar',
+          entityId: created.linked_entity_id ?? created.id,
+          allowWhileIdle: true,
+        });
+      }
     }
 
     return created;
@@ -228,9 +243,15 @@ export class CalendarService {
 
   public async dismissReminder(ctx: AuthContext, reminderId: string): Promise<Reminder> {
     assertPermission(ctx, 'calendar:write');
-    return await this.reminderRepo.update(ctx.businessId, reminderId, {
+    const updated = await this.reminderRepo.update(ctx.businessId, reminderId, {
       is_dismissed: true,
     });
+    if (this.notificationService) {
+      await this.notificationService.cancelReminderAlarm(ctx, reminderId);
+    } else {
+      await this.platform.cancelLocalNotification(stableNotificationId(`reminder:${reminderId}`));
+    }
+    return updated;
   }
 
   public async triggerDueReminders(ctx: AuthContext): Promise<Reminder[]> {
@@ -244,9 +265,13 @@ export class CalendarService {
           is_triggered: true,
         });
         await this.platform.scheduleLocalNotification({
-          id: Math.floor(Math.random() * 1_000_000) + 1000,
+          id: stableNotificationId(`reminder:${r.id}`),
           title: updated.title,
           body: updated.message || 'Pengingat jadwal TaskFlow UMKM',
+          tag: `reminder:${r.id}`,
+          route: updated.linked_entity_type === 'task' ? 'productivity' : 'calendar',
+          entityId: updated.linked_entity_id ?? updated.id,
+          allowWhileIdle: true,
         });
         triggered.push(updated);
       }

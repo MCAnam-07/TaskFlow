@@ -1252,6 +1252,134 @@ export class CloudSyncService {
     });
   }
 
+  public async upsertPushSubscription(
+    ctx: AuthContext,
+    subscription: { endpoint: string; p256dh: string; auth: string },
+  ): Promise<void> {
+    const endpoint = await this.requireEndpointConfig();
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) {
+      throw new ValidationError(
+        'Aktifkan "Sinkronisasi Online (Supabase)" pada usaha ini terlebih dahulu sebelum mengaktifkan Web Push latar belakang.',
+      );
+    }
+    await this.transport.callRpc<{ ok: boolean }>(endpoint, 'tf_upsert_push_subscription', {
+      p_business_id: ctx.businessId,
+      p_session_token: binding.sessionToken,
+      p_endpoint: subscription.endpoint,
+      p_p256dh: subscription.p256dh,
+      p_auth: subscription.auth,
+      p_user_agent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 200) : 'web',
+    });
+  }
+
+  public async deletePushSubscription(ctx: AuthContext, pushEndpoint?: string): Promise<void> {
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) return;
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) return;
+    await this.transport.callRpc<{ ok: boolean }>(
+      { supabaseUrl: cfg.supabaseUrl, supabaseKey: cfg.supabaseKey },
+      'tf_delete_push_subscription',
+      {
+        p_business_id: ctx.businessId,
+        p_session_token: binding.sessionToken,
+        p_endpoint: pushEndpoint ?? null,
+      },
+    );
+  }
+
+  /**
+   * Enqueues a server-side Web Push reminder on Supabase (best-effort; never blocks offline-first operation).
+   */
+  public async enqueuePushReminder(
+    ctx: AuthContext,
+    input: {
+      sourceKey: string;
+      targetMemberId?: string | null;
+      title: string;
+      body: string;
+      route?: string;
+      entityId?: string | null;
+      scheduledFor: string;
+    },
+  ): Promise<boolean> {
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) return false;
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) return false;
+    try {
+      await this.transport.callRpc<{ ok: boolean }>(
+        { supabaseUrl: cfg.supabaseUrl, supabaseKey: cfg.supabaseKey },
+        'tf_enqueue_push_reminder',
+        {
+          p_business_id: ctx.businessId,
+          p_session_token: binding.sessionToken,
+          p_source_key: input.sourceKey,
+          p_target_member_id: input.targetMemberId ?? null,
+          p_title: input.title,
+          p_body: input.body,
+          p_route: input.route ?? 'calendar',
+          p_entity_id: input.entityId ?? null,
+          p_scheduled_for: input.scheduledFor,
+        },
+      );
+      return true;
+    } catch {
+      // Offline or push SQL not yet deployed — local OS/Web notifications remain active
+      return false;
+    }
+  }
+
+  public async cancelPushReminder(ctx: AuthContext, sourceKey: string): Promise<void> {
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) return;
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) return;
+    try {
+      await this.transport.callRpc<{ ok: boolean }>(
+        { supabaseUrl: cfg.supabaseUrl, supabaseKey: cfg.supabaseKey },
+        'tf_cancel_push_reminder',
+        {
+          p_business_id: ctx.businessId,
+          p_session_token: binding.sessionToken,
+          p_source_key: sourceKey,
+        },
+      );
+    } catch {
+      // Safe no-op when offline
+    }
+  }
+
+  public async getPushQueueStatus(
+    ctx: AuthContext,
+  ): Promise<{ activeSubscriptions: number; pendingPushes: number } | null> {
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) return null;
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) return null;
+    try {
+      const res = await this.transport.callRpc<{
+        ok: boolean;
+        active_subscriptions?: number;
+        pending_pushes?: number;
+      }>(
+        { supabaseUrl: cfg.supabaseUrl, supabaseKey: cfg.supabaseKey },
+        'tf_list_push_status',
+        {
+          p_business_id: ctx.businessId,
+          p_session_token: binding.sessionToken,
+        },
+      );
+      return {
+        activeSubscriptions: Number(res.active_subscriptions ?? 0),
+        pendingPushes: Number(res.pending_pushes ?? 0),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Helper for ensuring a business member has a synced user profile record locally
    * (used when viewing team workload across devices).

@@ -16,13 +16,32 @@ import { SalesPage } from '@/presentation/pages/SalesPage';
 import { SettingsPage } from '@/presentation/pages/SettingsPage';
 import { SopNotesPage } from '@/presentation/pages/SopNotesPage';
 import { TeamPage } from '@/presentation/pages/TeamPage';
+import type { NavRouteKey } from '@/domain/permissions/rbac';
 import { useAppStore } from '@/presentation/store/app-store';
+
+const VALID_NAV_ROUTES = new Set<NavRouteKey>([
+  'dashboard',
+  'productivity',
+  'projects',
+  'calendar',
+  'team',
+  'automation',
+  'documents',
+  'customers',
+  'sales',
+  'inventory',
+  'procurement',
+  'finance',
+  'reports',
+  'settings',
+]);
 
 export function App(): React.ReactElement {
   const initialized = useAppStore((s) => s.initialized);
   const initError = useAppStore((s) => s.initError);
   const session = useAppStore((s) => s.session);
   const activeRoute = useAppStore((s) => s.activeRoute);
+  const setRoute = useAppStore((s) => s.setRoute);
   const container = useAppStore((s) => s.container);
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setOnline = useAppStore((s) => s.setOnline);
@@ -51,18 +70,60 @@ export function App(): React.ReactElement {
     };
   }, [setOnline, triggerCloudSync]);
 
-  // Run local foreground scheduler + cloud sync on app resume (Android & Web)
+  // Arm all upcoming OS/Web alarms + check URL deep-link (?route=...) from closed-browser push tap
+  React.useEffect(() => {
+    if (!container || !session) return;
+    const ctx = getAuthContext();
+    if (ctx) {
+      void container.notifications.resyncAllUpcomingAlarms(ctx).catch(() => {});
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const targetRoute = params.get('route') as NavRouteKey | null;
+      if (targetRoute && VALID_NAV_ROUTES.has(targetRoute)) {
+        setRoute(targetRoute);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('route');
+          window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        } catch {
+          // Ignore history restriction
+        }
+      }
+    }
+    const unsubTap = container.platform.onNotificationTap(({ route }) => {
+      if (route && VALID_NAV_ROUTES.has(route as NavRouteKey)) {
+        setRoute(route as NavRouteKey);
+      }
+    });
+    return unsubTap;
+  }, [container, session, getAuthContext, setRoute]);
+
+  // Run local scheduler + alarm resync + cloud sync on app resume (Android & Web)
   React.useEffect(() => {
     if (!container || !session) return;
     const unsub = container.platform.onAppResume(() => {
       const ctx = getAuthContext();
       if (ctx) {
         void container.automation.runScheduledChecks(ctx).catch(() => {});
+        void container.notifications.resyncAllUpcomingAlarms(ctx).catch(() => {});
         void triggerCloudSync(true);
       }
     });
     return unsub;
   }, [container, session, getAuthContext, triggerCloudSync]);
+
+  // Periodic local reminder & automation check every 60s (covers active & background Web tabs 100% offline)
+  React.useEffect(() => {
+    if (!container || !session) return;
+    const interval = window.setInterval(() => {
+      const ctx = getAuthContext();
+      if (ctx) {
+        void container.automation.runScheduledChecks(ctx).catch(() => {});
+      }
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [container, session, getAuthContext]);
 
   // Debounced auto-sync after local changes when bound to Supabase
   React.useEffect(() => {

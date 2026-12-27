@@ -26,6 +26,7 @@ import { TenantRepository } from '@/infrastructure/repositories/base.repository'
 import { generateUuid, nowIso } from '@/presentation/lib/utils';
 import type { DomainEventBus } from '../events/domain-event-bus';
 import type { AuditService } from './audit.service';
+import type { NotificationService } from './notification.service';
 import type { ProjectService } from './project.service';
 
 export interface TaskFilterOptions {
@@ -59,6 +60,7 @@ export class TaskService {
   private readonly projectService: ProjectService;
   private readonly auditService: AuditService;
   private readonly eventBus: DomainEventBus;
+  private notificationService: NotificationService | null = null;
 
   constructor(
     storage: StorageAdapter,
@@ -76,6 +78,19 @@ export class TaskService {
     this.projectService = projectService;
     this.auditService = auditService;
     this.eventBus = eventBus;
+  }
+
+  public setNotificationService(service: NotificationService): void {
+    this.notificationService = service;
+  }
+
+  private async syncTaskAlarmSafely(ctx: AuthContext, task: Task): Promise<void> {
+    if (!this.notificationService) return;
+    try {
+      await this.notificationService.syncTaskDeadlineAlarm(ctx, task);
+    } catch {
+      // Best-effort alarm scheduling must never interrupt offline task writes
+    }
   }
 
   public async listTasks(ctx: AuthContext, filter?: TaskFilterOptions): Promise<Task[]> {
@@ -262,6 +277,7 @@ export class TaskService {
       });
     }
 
+    await this.syncTaskAlarmSafely(ctx, created);
     return created;
   }
 
@@ -361,6 +377,7 @@ export class TaskService {
       });
     }
 
+    await this.syncTaskAlarmSafely(ctx, updated);
     return updated;
   }
 
@@ -428,6 +445,7 @@ export class TaskService {
       await this.projectService.recalculateProgress(ctx.businessId, spawned.project_id);
     }
 
+    await this.syncTaskAlarmSafely(ctx, spawned);
     return spawned;
   }
 
@@ -437,8 +455,10 @@ export class TaskService {
 
   public async softDeleteTask(ctx: AuthContext, taskId: string): Promise<void> {
     assertPermission(ctx, 'task:delete');
+    let deletedTask: Task | null = null;
     await this.storage.transaction(['tasks', 'projects', 'audit_logs'], async () => {
       const deleted = await this.taskRepo.softDelete(ctx.businessId, taskId);
+      deletedTask = deleted;
       if (deleted.project_id) {
         await this.projectService.recalculateProgress(ctx.businessId, deleted.project_id);
       }
@@ -450,6 +470,9 @@ export class TaskService {
         summary: `Tugas "${deleted.title}" dihapus secara aman.`,
       });
     });
+    if (deletedTask) {
+      await this.syncTaskAlarmSafely(ctx, deletedTask);
+    }
   }
 
   // Checklists

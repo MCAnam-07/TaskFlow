@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|icons/|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|registerSW\\.js|favicon\\.svg).*)",
+      "source": "/((?!assets/|icons/|sw\\.js|push-sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|registerSW\\.js|favicon\\.svg).*)",
       "destination": "/index.html"
     }
   ],
@@ -20,6 +20,12 @@
     },
     {
       "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/push-sw.js",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]

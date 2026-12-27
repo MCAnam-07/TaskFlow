@@ -82,6 +82,14 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await expect(page.getByTestId('input-supabase-url')).toBeVisible();
       await expect(page.getByTestId('btn-enable-workspace-sync')).toBeVisible();
 
+      // Verify Notifications tab: background reminder settings, test notification & VAPID Web Push UI
+      await page.getByTestId('settings-tab-notifications').click();
+      await expect(page.getByTestId('badge-notif-permission')).toBeVisible();
+      await expect(page.getByTestId('select-task-reminder-hours')).toBeVisible();
+      await expect(page.getByTestId('input-vapid-public-key')).toBeVisible();
+      await page.getByTestId('btn-resync-alarms').click();
+      await expect(page.getByTestId('notif-feedback-banner')).toContainText(/Sinkronisasi selesai/i);
+
       // Verify Security tab: Email + offline 2FAS Auth / TOTP QR code generation
       await page.getByTestId('settings-tab-security').click();
       await expect(page.getByTestId('input-account-email')).toHaveValue('andi.e2e@kopilosari.id');

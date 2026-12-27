@@ -3,6 +3,24 @@ export interface LocalNotificationPayload {
   title: string;
   body: string;
   scheduleAt?: Date;
+  tag?: string;
+  route?: string;
+  entityId?: string;
+  allowWhileIdle?: boolean;
+}
+
+export type NotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
+export type ExactAlarmPermissionState = 'granted' | 'denied' | 'not_applicable';
+
+export interface WebPushSubscriptionData {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export interface NotificationTapEvent {
+  route?: string;
+  entityId?: string;
 }
 
 export interface PlatformAdapter {
@@ -13,9 +31,21 @@ export interface PlatformAdapter {
   getDeviceName(): string;
   isOnline(): boolean;
 
-  // Local Notifications
+  // Local Notifications (Android OS AlarmManager + Web Service Worker / background timer)
+  getNotificationPermissionState(): Promise<NotificationPermissionState>;
   requestNotificationPermission(): Promise<boolean>;
+  checkExactAlarmPermission(): Promise<ExactAlarmPermissionState>;
+  openExactAlarmSettings(): Promise<void>;
   scheduleLocalNotification(payload: LocalNotificationPayload): Promise<void>;
+  cancelLocalNotification(id: number): Promise<void>;
+  getPendingLocalNotificationCount(): Promise<number>;
+  onNotificationTap(callback: (event: NotificationTapEvent) => void): () => void;
+
+  // Web Push (VAPID) for closed-browser PWA notifications
+  isWebPushSupported(): boolean;
+  getWebPushSubscription(): Promise<WebPushSubscriptionData | null>;
+  subscribeWebPush(vapidPublicKeyBase64Url: string): Promise<WebPushSubscriptionData>;
+  unsubscribeWebPush(): Promise<string | null>;
 
   // File export / save
   saveTextFile(fileName: string, content: string, mimeType: string): Promise<void>;

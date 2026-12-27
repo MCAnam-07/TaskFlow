@@ -20,7 +20,7 @@ export interface CloudSyncUiState {
   lastError: string | null;
 }
 
-export type SettingsTabId = 'business' | 'sync' | 'security' | 'backup' | 'license' | 'audit';
+export type SettingsTabId = 'business' | 'sync' | 'notifications' | 'security' | 'backup' | 'license' | 'audit';
 
 interface AppStoreState {
   container: AppContainer | null;
@@ -251,6 +251,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
       if (res.pulledCount > 0 || res.roleChanged) {
         await get().refreshWorkspace();
+        if (res.pulledCount > 0) {
+          void container.notifications.resyncAllUpcomingAlarms(ctx).catch(() => {});
+        }
       }
 
       if (!silent) {

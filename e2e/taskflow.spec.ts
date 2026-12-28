@@ -68,8 +68,19 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
     await expect(page.getByText('Restock Susu UHT 2 Karton')).toBeVisible();
     await expect(page.getByText('Tugas Dibuat Saat Offline')).toBeVisible();
 
-    // 5. Desktop check: visit Automation, Reports, and Settings (Sync, Security/2FAS Auth, Backup & License tabs)
+    // 5. Desktop check: visit Team (mandatory email), Automation, Reports, and Settings (Sync, Notifications + Free Email, Security/2FAS Auth, Backup & License tabs)
     if (!isMobile) {
+      await page.getByTestId('nav-team').click();
+      await expect(page.getByRole('heading', { name: /Manajemen Tim/i })).toBeVisible();
+      await page.getByRole('button', { name: /Tambah Anggota/i }).click();
+      await expect(page.getByTestId('input-member-email')).toBeVisible();
+      await expect(page.getByTestId('checkbox-member-email-notif')).toBeChecked();
+      await page.getByLabel('Nama Lengkap *').fill('Siti Barista');
+      await page.getByTestId('input-member-email').fill('siti.barista@kopilosari.id');
+      await page.getByTestId('btn-save-member').click();
+      await expect(page.getByText('siti.barista@kopilosari.id')).toBeVisible();
+      await expect(page.getByText('Notif Email Aktif').first()).toBeVisible();
+
       await page.getByTestId('nav-automation').click();
       await expect(page.getByRole('heading', { name: /Automation Center/i })).toBeVisible();
 
@@ -82,9 +93,12 @@ test.describe('TaskFlow UMKM E2E & Offline Persistence', () => {
       await expect(page.getByTestId('input-supabase-url')).toBeVisible();
       await expect(page.getByTestId('btn-enable-workspace-sync')).toBeVisible();
 
-      // Verify Notifications tab: background reminder settings, test notification & VAPID Web Push UI
+      // Verify Notifications tab: background reminder settings, Free ($0) Email Notifications card & VAPID Web Push UI
       await page.getByTestId('settings-tab-notifications').click();
       await expect(page.getByTestId('badge-notif-permission')).toBeVisible();
+      await expect(page.getByTestId('card-free-email-notifications')).toBeVisible();
+      await expect(page.getByTestId('notif-user-email')).toContainText('andi.e2e@kopilosari.id');
+      await expect(page.getByTestId('btn-goto-verify-email')).toBeVisible();
       await expect(page.getByTestId('select-task-reminder-hours')).toBeVisible();
       await expect(page.getByTestId('input-vapid-public-key')).toBeVisible();
       await page.getByTestId('btn-resync-alarms').click();

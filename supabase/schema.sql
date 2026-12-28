@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS public.taskflow_sync_members (
   role_code TEXT NOT NULL CHECK (role_code IN ('owner', 'administrator', 'supervisor', 'staff', 'viewer')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   email_verified_at TIMESTAMPTZ,
+  email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS public.taskflow_sync_members (
 
 -- Idempotent column upgrades for existing Supabase projects
 ALTER TABLE public.taskflow_sync_members ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+ALTER TABLE public.taskflow_sync_members ADD COLUMN IF NOT EXISTS email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.taskflow_sync_members ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_tf_sync_members_user
@@ -456,6 +458,32 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.tf_mask_email(p_email TEXT)
+RETURNS TEXT
+LANGUAGE PLPGSQL
+IMMUTABLE
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_clean TEXT;
+  v_at INT;
+  v_local TEXT;
+  v_domain TEXT;
+BEGIN
+  v_clean := lower(trim(coalesce(p_email, '')));
+  v_at := position('@' IN v_clean);
+  IF v_at <= 1 THEN
+    RETURN '';
+  END IF;
+  v_local := substring(v_clean FROM 1 FOR v_at - 1);
+  v_domain := substring(v_clean FROM v_at + 1);
+  IF length(v_local) <= 2 THEN
+    RETURN left(v_local, 1) || '***@' || v_domain;
+  END IF;
+  RETURN left(v_local, 2) || '***' || right(v_local, 1) || '@' || v_domain;
+END;
+$$;
+
 -- ============================================================================
 -- PUBLIC RPC 3B: Safe preview of a short verification invite code (no data leaked)
 -- ============================================================================
@@ -472,6 +500,7 @@ DECLARE
   v_inv public.taskflow_team_invites%ROWTYPE;
   v_ws public.taskflow_workspaces%ROWTYPE;
   v_mem public.taskflow_sync_members%ROWTYPE;
+  v_email TEXT;
 BEGIN
   v_clean_code := upper(trim(coalesce(p_invite_code, '')));
   SELECT * INTO v_inv
@@ -511,6 +540,8 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'error_code', 'MEMBER_INACTIVE', 'message', 'Akun anggota ini sedang dinonaktifkan oleh Owner.');
   END IF;
 
+  v_email := lower(trim(coalesce(nullif(trim(v_mem.email), ''), nullif(trim(v_inv.target_email), ''), '')));
+
   RETURN jsonb_build_object(
     'ok', TRUE,
     'invite_code', v_inv.invite_code,
@@ -518,6 +549,8 @@ BEGIN
     'target_name', coalesce(v_mem.full_name, v_inv.target_name),
     'target_username', coalesce(nullif(v_mem.username, ''), v_inv.target_username),
     'target_role', coalesce(v_mem.role_code, v_inv.target_role),
+    'has_email', v_email <> '',
+    'target_email_masked', public.tf_mask_email(v_email),
     'requires_pin', v_inv.verification_pin_hash IS NOT NULL,
     'expires_at', v_inv.expires_at,
     'remaining_attempts', GREATEST(0, coalesce(v_inv.max_failed_attempts, 5) - coalesce(v_inv.failed_attempts, 0))
@@ -529,6 +562,7 @@ $$;
 -- PUBLIC RPC 4: Team member redeems invite with verification PIN + brute-force lock
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.tf_redeem_invite(
   p_invite_code TEXT,
@@ -536,7 +570,8 @@ CREATE OR REPLACE FUNCTION public.tf_redeem_invite(
   p_device_name TEXT,
   p_platform TEXT,
   p_new_session_token TEXT,
-  p_verification_pin TEXT DEFAULT NULL
+  p_verification_pin TEXT DEFAULT NULL,
+  p_member_email TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE PLPGSQL
@@ -550,6 +585,7 @@ DECLARE
   v_ws public.taskflow_workspaces%ROWTYPE;
   v_mem public.taskflow_sync_members%ROWTYPE;
   v_effective_role TEXT;
+  v_final_email TEXT;
   v_next_failed INT;
   v_max_failed INT;
 BEGIN
@@ -633,6 +669,20 @@ BEGIN
   END IF;
 
   v_effective_role := coalesce(v_mem.role_code, v_inv.target_role);
+  v_final_email := lower(trim(coalesce(
+    nullif(trim(v_mem.email), ''),
+    nullif(trim(v_inv.target_email), ''),
+    nullif(trim(p_member_email), ''),
+    ''
+  )));
+
+  -- Backfill email on sync_members if legacy invite had no email and member provided one
+  IF FOUND AND coalesce(trim(v_mem.email), '') = '' AND v_final_email <> '' THEN
+    UPDATE public.taskflow_sync_members
+    SET email = v_final_email, updated_at = NOW()
+    WHERE business_id = v_inv.business_id
+      AND member_id = v_inv.target_member_id;
+  END IF;
 
   INSERT INTO public.taskflow_sync_devices (
     business_id, device_id, device_name, platform, user_id, member_id,
@@ -671,7 +721,9 @@ BEGIN
       'member_id', v_inv.target_member_id,
       'full_name', coalesce(v_mem.full_name, v_inv.target_name),
       'username', coalesce(nullif(v_mem.username, ''), v_inv.target_username),
-      'email', coalesce(v_mem.email, v_inv.target_email),
+      'email', v_final_email,
+      'email_verified_at', v_mem.email_verified_at,
+      'email_notifications_enabled', coalesce(v_mem.email_notifications_enabled, TRUE),
       'phone', coalesce(v_mem.phone, v_inv.target_phone),
       'job_title', coalesce(v_mem.job_title, v_inv.target_job_title),
       'role_code', v_effective_role
@@ -1183,21 +1235,142 @@ BEGIN
 END;
 $$;
 
+-- ============================================================================
+-- PUBLIC RPC 10B: Any active member (Owner / Admin / Supervisor / Staff / Viewer)
+-- updates ONLY their own email, verification status, email notification toggle & 2FA flag.
+-- Strictly scoped to v_device.member_id so non-owners can NEVER escalate role_code!
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.tf_update_my_email_prefs(
+  p_business_id TEXT,
+  p_session_token TEXT,
+  p_email TEXT DEFAULT NULL,
+  p_email_verified_at TIMESTAMPTZ DEFAULT NULL,
+  p_email_notifications_enabled BOOLEAN DEFAULT NULL,
+  p_totp_enabled BOOLEAN DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE PLPGSQL
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_device public.taskflow_sync_devices%ROWTYPE;
+  v_member public.taskflow_sync_members%ROWTYPE;
+  v_clean_email TEXT;
+  v_next_email TEXT;
+  v_next_verified TIMESTAMPTZ;
+  v_next_notif BOOLEAN;
+  v_next_totp BOOLEAN;
+  v_rec public.taskflow_sync_records%ROWTYPE;
+  v_now_iso TEXT;
+BEGIN
+  SELECT * INTO v_device
+  FROM public.taskflow_sync_devices
+  WHERE business_id = p_business_id
+    AND session_token_hash = public.tf_hash_token(p_session_token)
+    AND is_revoked = FALSE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sesi sinkronisasi tidak valid atau perangkat telah dicabut.';
+  END IF;
+
+  SELECT * INTO v_member
+  FROM public.taskflow_sync_members
+  WHERE business_id = p_business_id
+    AND member_id = v_device.member_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Profil anggota sinkronisasi tidak ditemukan.';
+  END IF;
+
+  IF v_member.is_active = FALSE THEN
+    RAISE EXCEPTION 'Akun anggota ini sedang dinonaktifkan oleh Owner.';
+  END IF;
+
+  v_clean_email := lower(trim(coalesce(p_email, '')));
+  IF v_clean_email <> '' THEN
+    IF v_clean_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN
+      RAISE EXCEPTION 'Format alamat email tidak valid.';
+    END IF;
+    v_next_email := v_clean_email;
+    IF lower(trim(coalesce(v_member.email, ''))) <> v_clean_email THEN
+      v_next_verified := p_email_verified_at;
+    ELSE
+      v_next_verified := coalesce(p_email_verified_at, v_member.email_verified_at);
+    END IF;
+  ELSE
+    v_next_email := v_member.email;
+    v_next_verified := coalesce(p_email_verified_at, v_member.email_verified_at);
+  END IF;
+
+  v_next_notif := coalesce(p_email_notifications_enabled, v_member.email_notifications_enabled, TRUE);
+  v_next_totp := coalesce(p_totp_enabled, v_member.totp_enabled, FALSE);
+
+  UPDATE public.taskflow_sync_members
+  SET email = v_next_email,
+      email_verified_at = v_next_verified,
+      email_notifications_enabled = v_next_notif,
+      totp_enabled = v_next_totp,
+      updated_at = NOW()
+  WHERE business_id = p_business_id
+    AND member_id = v_device.member_id;
+
+  -- Safely mirror ONLY non-privilege email/verification fields to business_members sync record
+  -- so Owner immediately sees "Email Terverifikasi" badge on TeamPage without opening RBAC!
+  SELECT * INTO v_rec
+  FROM public.taskflow_sync_records
+  WHERE business_id = p_business_id
+    AND table_name = 'business_members'
+    AND record_id = v_device.member_id;
+
+  IF FOUND THEN
+    v_now_iso := to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+    UPDATE public.taskflow_sync_records
+    SET payload = v_rec.payload || jsonb_build_object(
+          'email', v_next_email,
+          'email_verified_at', CASE WHEN v_next_verified IS NOT NULL THEN to_char(v_next_verified AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ELSE NULL END,
+          'email_notifications_enabled', v_next_notif,
+          'updated_at', v_now_iso,
+          'version', v_rec.version + 1
+        ),
+        version = v_rec.version + 1,
+        updated_at = v_now_iso,
+        updated_by_user_id = v_device.user_id,
+        updated_by_device_id = v_device.device_id,
+        sync_seq = nextval(pg_get_serial_sequence('public.taskflow_sync_records', 'sync_seq')),
+        server_updated_at = NOW()
+    WHERE business_id = p_business_id
+      AND table_name = 'business_members'
+      AND record_id = v_device.member_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', TRUE,
+    'member_id', v_device.member_id,
+    'email', v_next_email,
+    'email_verified_at', v_next_verified,
+    'email_notifications_enabled', v_next_notif,
+    'totp_enabled', v_next_totp
+  );
+END;
+$$;
+
 -- Grant execute ONLY on the vetted RPC entry points
 GRANT EXECUTE ON FUNCTION public.tf_ping() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_register_workspace(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_create_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, INT, INT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_preview_invite(TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_redeem_invite(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_push_changes(TEXT, TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_pull_changes(TEXT, TEXT, BIGINT, INT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_overview(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_revoke_device(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_update_member_access(TEXT, TEXT, TEXT, TEXT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_owner_revoke_invite(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_update_my_email_prefs(TEXT, TEXT, TEXT, TIMESTAMPTZ, BOOLEAN, BOOLEAN) TO anon, authenticated;
 
 -- ============================================================================
--- SECTION 6: WEB PUSH BACKGROUND REMINDERS (CLOSED-BROWSER PWA VIA VAPID)
+-- SECTION 6: WEB PUSH & FREE EMAIL BACKGROUND REMINDERS ($0)
 -- ============================================================================
 
 -- 6. Push Subscriptions (Per-device browser PushManager endpoints)
@@ -1219,7 +1392,7 @@ CREATE TABLE IF NOT EXISTS public.taskflow_push_subscriptions (
 CREATE INDEX IF NOT EXISTS idx_tf_push_subs_biz_member
   ON public.taskflow_push_subscriptions (business_id, member_id, is_active);
 
--- 7. Scheduled Push Reminders Queue (Idempotent per business_id + source_key)
+-- 7. Scheduled Push & Email Reminders Queue (Idempotent per business_id + source_key)
 CREATE TABLE IF NOT EXISTS public.taskflow_scheduled_pushes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id TEXT NOT NULL REFERENCES public.taskflow_workspaces(business_id) ON DELETE CASCADE,
@@ -1230,6 +1403,9 @@ CREATE TABLE IF NOT EXISTS public.taskflow_scheduled_pushes (
   route TEXT NOT NULL DEFAULT 'calendar',
   entity_id TEXT,
   scheduled_for TIMESTAMPTZ NOT NULL,
+  send_email BOOLEAN NOT NULL DEFAULT TRUE,
+  email_sent_count INT NOT NULL DEFAULT 0,
+  email_last_error TEXT,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'sent', 'cancelled', 'failed')),
   attempts INT NOT NULL DEFAULT 0,
   sent_at TIMESTAMPTZ,
@@ -1238,6 +1414,11 @@ CREATE TABLE IF NOT EXISTS public.taskflow_scheduled_pushes (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (business_id, source_key)
 );
+
+-- Idempotent column upgrades for existing Supabase projects
+ALTER TABLE public.taskflow_scheduled_pushes ADD COLUMN IF NOT EXISTS send_email BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE public.taskflow_scheduled_pushes ADD COLUMN IF NOT EXISTS email_sent_count INT NOT NULL DEFAULT 0;
+ALTER TABLE public.taskflow_scheduled_pushes ADD COLUMN IF NOT EXISTS email_last_error TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_tf_sched_push_due
   ON public.taskflow_scheduled_pushes (status, scheduled_for);
@@ -1339,8 +1520,10 @@ END;
 $$;
 
 -- ============================================================================
--- PUBLIC RPC 13: Enqueue or update a scheduled Web Push reminder (idempotent)
+-- PUBLIC RPC 13: Enqueue or update a scheduled Web Push & Free Email reminder (idempotent)
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.tf_enqueue_push_reminder(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ);
+
 CREATE OR REPLACE FUNCTION public.tf_enqueue_push_reminder(
   p_business_id TEXT,
   p_session_token TEXT,
@@ -1350,7 +1533,8 @@ CREATE OR REPLACE FUNCTION public.tf_enqueue_push_reminder(
   p_body TEXT,
   p_route TEXT DEFAULT 'calendar',
   p_entity_id TEXT DEFAULT NULL,
-  p_scheduled_for TIMESTAMPTZ DEFAULT NOW()
+  p_scheduled_for TIMESTAMPTZ DEFAULT NOW(),
+  p_send_email BOOLEAN DEFAULT TRUE
 )
 RETURNS JSONB
 LANGUAGE PLPGSQL
@@ -1361,6 +1545,7 @@ DECLARE
   v_device public.taskflow_sync_devices%ROWTYPE;
   v_member public.taskflow_sync_members%ROWTYPE;
   v_effective_role TEXT;
+  v_is_self_test BOOLEAN;
 BEGIN
   SELECT * INTO v_device
   FROM public.taskflow_sync_devices
@@ -1382,18 +1567,21 @@ BEGIN
   END IF;
 
   v_effective_role := coalesce(v_member.role_code, v_device.role_code);
-  IF v_effective_role = 'viewer' THEN
+  v_is_self_test := trim(coalesce(p_source_key, '')) LIKE 'email_test:%'
+    AND p_target_member_id = v_device.member_id;
+
+  IF v_effective_role = 'viewer' AND NOT v_is_self_test THEN
     RAISE EXCEPTION 'Peran Viewer hanya memiliki akses baca.';
   END IF;
 
   INSERT INTO public.taskflow_scheduled_pushes (
     business_id, source_key, target_member_id, title, body, route, entity_id,
-    scheduled_for, status, attempts, sent_at, last_error, updated_at
+    scheduled_for, send_email, status, attempts, sent_at, last_error, updated_at
   ) VALUES (
     p_business_id, trim(p_source_key), p_target_member_id,
     left(trim(p_title), 160), left(trim(p_body), 400),
     coalesce(nullif(trim(p_route), ''), 'calendar'), p_entity_id,
-    p_scheduled_for, 'pending', 0, NULL, NULL, NOW()
+    p_scheduled_for, coalesce(p_send_email, TRUE), 'pending', 0, NULL, NULL, NOW()
   )
   ON CONFLICT (business_id, source_key) DO UPDATE
     SET target_member_id = EXCLUDED.target_member_id,
@@ -1402,6 +1590,7 @@ BEGIN
         route = EXCLUDED.route,
         entity_id = EXCLUDED.entity_id,
         scheduled_for = EXCLUDED.scheduled_for,
+        send_email = EXCLUDED.send_email,
         status = CASE
           WHEN public.taskflow_scheduled_pushes.status = 'sent'
            AND public.taskflow_scheduled_pushes.scheduled_for = EXCLUDED.scheduled_for
@@ -1420,7 +1609,7 @@ END;
 $$;
 
 -- ============================================================================
--- PUBLIC RPC 14: Cancel a queued Web Push reminder (when task completed/dismissed)
+-- PUBLIC RPC 14: Cancel a queued Web Push / Email reminder (when task completed/dismissed)
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.tf_cancel_push_reminder(
   p_business_id TEXT,
@@ -1456,7 +1645,7 @@ END;
 $$;
 
 -- ============================================================================
--- PUBLIC RPC 15: Inspect Web Push queue summary for current business
+-- PUBLIC RPC 15: Inspect Web Push & Email queue summary for current business
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.tf_list_push_status(
   p_business_id TEXT,
@@ -1469,6 +1658,7 @@ SET search_path = public, extensions
 AS $$
 DECLARE
   v_device public.taskflow_sync_devices%ROWTYPE;
+  v_member public.taskflow_sync_members%ROWTYPE;
   v_subs INT := 0;
   v_pending INT := 0;
 BEGIN
@@ -1482,6 +1672,11 @@ BEGIN
     RAISE EXCEPTION 'Sesi sinkronisasi tidak valid.';
   END IF;
 
+  SELECT * INTO v_member
+  FROM public.taskflow_sync_members
+  WHERE business_id = p_business_id
+    AND member_id = v_device.member_id;
+
   SELECT count(*) INTO v_subs
   FROM public.taskflow_push_subscriptions
   WHERE business_id = p_business_id AND is_active = TRUE;
@@ -1493,13 +1688,16 @@ BEGIN
   RETURN jsonb_build_object(
     'ok', TRUE,
     'active_subscriptions', v_subs,
-    'pending_pushes', v_pending
+    'pending_pushes', v_pending,
+    'member_email', coalesce(v_member.email, ''),
+    'email_verified', v_member.email_verified_at IS NOT NULL,
+    'email_notifications_enabled', coalesce(v_member.email_notifications_enabled, TRUE)
   );
 END;
 $$;
 
 -- ============================================================================
--- SERVICE-ROLE ONLY WORKER RPC: Atomically claim due push reminders (SKIP LOCKED)
+-- SERVICE-ROLE ONLY WORKER RPC: Atomically claim due push/email reminders (SKIP LOCKED)
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.tf_claim_due_push_reminders(p_limit INT DEFAULT 50)
 RETURNS SETOF public.taskflow_scheduled_pushes
@@ -1531,10 +1729,11 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.tf_upsert_push_subscription(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_delete_push_subscription(TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tf_enqueue_push_reminder(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tf_enqueue_push_reminder(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_cancel_push_reminder(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_list_push_status(TEXT, TEXT) TO anon, authenticated;
 
 REVOKE ALL ON FUNCTION public.tf_claim_due_push_reminders(INT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tf_claim_due_push_reminders(INT) TO service_role;
+
 

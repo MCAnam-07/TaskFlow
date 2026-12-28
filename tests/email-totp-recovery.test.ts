@@ -330,4 +330,114 @@ describe('Owner Mandatory Email, 2FAS Auth / TOTP (RFC 6238), Supabase Email OTP
 
     await storage.close();
   });
+
+  it('enforces mandatory unique email for non-owner team members and supports identical Email OTP + 2FAS Auth verification & email notification toggle like Owner', async () => {
+    const storage = new DexieStorageAdapter(`tf_member_email_${generateUuid()}`);
+    const transport = new InMemorySupabaseAuthTransport();
+    const app = await createAppContainer({ storage, syncTransport: transport });
+
+    const reg = await app.auth.registerOwnerAndBusiness({
+      fullName: 'Pak Hendra Owner',
+      username: 'hendra.owner',
+      email: 'hendra@warungmaju.id',
+      phone: '081111111',
+      password: 'OwnerPass123!',
+      businessName: 'Warung Maju Jaya',
+      businessCategory: 'kuliner',
+      timezone: 'Asia/Makassar',
+    });
+    const ownerCtx = app.auth.toAuthContext(reg.session);
+
+    await app.cloudSync.saveConfig(ownerCtx, {
+      supabaseUrl: 'https://demo-team-verify.supabase.co',
+      supabaseKey: 'sb_publishable_demo_public_key_1234567890',
+    });
+
+    // 1. Adding a non-owner team member without email or with invalid/duplicate email MUST be rejected
+    await expect(
+      app.team.addMember(ownerCtx, {
+        full_name: 'Tanpa Email',
+        job_title: 'Kasir',
+        role_code: 'staff',
+        email: '',
+        phone: '08222',
+      }),
+    ).rejects.toThrow(ValidationError);
+
+    await expect(
+      app.team.addMember(ownerCtx, {
+        full_name: 'Duplikat Owner',
+        job_title: 'Kasir',
+        role_code: 'staff',
+        email: 'HENDRA@warungmaju.id',
+        phone: '08223',
+      }),
+    ).rejects.toThrow(ValidationError);
+
+    // 2. Adding a non-owner Staff member with valid email succeeds (normalized + email notifications enabled by default)
+    const staff = await app.team.addMember(ownerCtx, {
+      full_name: 'Dina Kasir',
+      job_title: 'Kasir Shift Pagi',
+      role_code: 'staff',
+      email: 'Dina.Kasir@WarungMaju.ID',
+      phone: '0822444',
+      password: 'StaffPassword123!',
+    });
+    expect(staff.email).toBe('dina.kasir@warungmaju.id');
+    expect(staff.email_verified_at).toBeNull();
+    expect(staff.email_notifications_enabled).toBe(true);
+
+    // 3. Staff logs in using EMAIL (just like Owner!)
+    await app.auth.logout();
+    const staffSession = await app.auth.login({
+      username: 'DINA.KASIR@warungmaju.id',
+      password: 'StaffPassword123!',
+    });
+    expect(staffSession.role).toBe('staff');
+    expect(staffSession.userId).toBe(staff.user_id);
+
+    // 4. Staff verifies email via Supabase Auth Email OTP (identical to Owner!)
+    await app.cloudSync.sendEmailVerificationOtp('dina.kasir@warungmaju.id');
+    await app.cloudSync.verifyEmailVerificationOtp({
+      email: 'dina.kasir@warungmaju.id',
+      otpCode: '482916',
+      userId: staffSession.userId,
+    });
+    const staffSec = await app.auth.getAccountSecurityStatus(
+      staffSession.userId,
+      staffSession.businessId,
+    );
+    expect(staffSec.email).toBe('dina.kasir@warungmaju.id');
+    expect(staffSec.emailVerifiedAt).not.toBeNull();
+    expect(staffSec.emailNotificationsEnabled).toBe(true);
+
+    // 5. Staff enrolls 2FAS Auth (TOTP RFC 6238) just like Owner & logs in with 2FA
+    const staffDraft = await app.auth.beginTotpEnrollment(staffSession.userId, '2FAS Auth');
+    expect(staffDraft.otpAuthUri).toContain('dina.kasir%40warungmaju.id');
+    const liveStaffTotp = await generateTotpCode(staffDraft.secretBase32);
+    const afterTotp = await app.auth.confirmTotpEnrollment(staffSession.userId, {
+      secretBase32: staffDraft.secretBase32,
+      verificationCode: liveStaffTotp,
+      recoveryCodes: staffDraft.recoveryCodes,
+      providerLabel: '2FAS Auth',
+    });
+    expect(afterTotp.totpEnabled).toBe(true);
+
+    // 6. Staff toggles own email notification preference without needing settings:write
+    const toggledOff = await app.auth.setEmailNotificationsEnabled(
+      staffSession.userId,
+      staffSession.businessId,
+      false,
+    );
+    expect(toggledOff.emailNotificationsEnabled).toBe(false);
+
+    // 7. Owner immediately sees Staff's verified email badge & notification status in workload summaries
+    const summaries = await app.team.getWorkloadSummaries(ownerCtx);
+    const dinaSummary = summaries.find((s) => s.member.id === staff.id);
+    expect(dinaSummary?.emailVerifiedAt).not.toBeNull();
+    expect(dinaSummary?.emailNotificationsEnabled).toBe(false);
+
+    await storage.close();
+  });
 });
+

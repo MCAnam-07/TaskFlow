@@ -278,6 +278,9 @@ export class TaskService {
     }
 
     await this.syncTaskAlarmSafely(ctx, created);
+    if (this.notificationService && created.assignee_member_id && created.assignee_member_id !== ctx.memberId) {
+      await this.notificationService.notifyTaskAssigned(ctx, created).catch(() => {});
+    }
     return created;
   }
 
@@ -378,6 +381,14 @@ export class TaskService {
     }
 
     await this.syncTaskAlarmSafely(ctx, updated);
+    if (
+      this.notificationService &&
+      updated.assignee_member_id &&
+      updated.assignee_member_id !== existing.assignee_member_id &&
+      updated.assignee_member_id !== ctx.memberId
+    ) {
+      await this.notificationService.notifyTaskAssigned(ctx, updated).catch(() => {});
+    }
     return updated;
   }
 
@@ -541,6 +552,11 @@ export class TaskService {
       action: 'commented',
       summary: `${ctx.actorName} menambahkan komentar pada "${task.title}".`,
     });
+    if (this.notificationService && task.assignee_member_id && task.assignee_member_id !== ctx.memberId) {
+      await this.notificationService
+        .notifyTaskComment(ctx, task, comment.id, comment.content)
+        .catch(() => {});
+    }
     return comment;
   }
 

@@ -64,8 +64,10 @@ export const AuthPage: React.FC = () => {
   const [joinServerPreview, setJoinServerPreview] = React.useState<TeamInvitePreview | null>(null);
   const [joinCheckingCode, setJoinCheckingCode] = React.useState(false);
   const [joinFullName, setJoinFullName] = React.useState('');
+  const [joinEmail, setJoinEmail] = React.useState('');
   const [joinUsername, setJoinUsername] = React.useState('');
   const [joinPassword, setJoinPassword] = React.useState('');
+  const [setupSecurityAfterJoin, setSetupSecurityAfterJoin] = React.useState(true);
   const [joinSupaUrl, setJoinSupaUrl] = React.useState('');
   const [joinSupaKey, setJoinSupaKey] = React.useState('');
 
@@ -275,16 +277,26 @@ export const AuthPage: React.FC = () => {
         verificationPin: joinPin,
         username: joinUsername,
         password: joinPassword,
+        email: joinEmail.trim() || undefined,
         fullName: joinFullName || undefined,
         overrideSupabaseUrl: joinSupaUrl.trim() || undefined,
         overrideSupabaseKey: joinSupaKey.trim() || undefined,
       });
       await refreshWorkspace();
-      notify({
-        type: 'success',
-        title: `Bergabung ke ${res.businessName}!`,
-        description: `Peran: ${ROLE_LABELS[res.role]} • ${res.pulledCount} data usaha disinkronkan ke perangkat ini.`,
-      });
+      if (setupSecurityAfterJoin) {
+        openSettingsTab('security');
+        notify({
+          type: 'success',
+          title: `Bergabung ke ${res.businessName} — Verifikasi Email & 2FA`,
+          description: `Peran: ${ROLE_LABELS[res.role]} • Lanjutkan verifikasi email (${res.email || 'lengkapi email'}) dan pasang 2FAS Auth seperti Owner.`,
+        });
+      } else {
+        notify({
+          type: 'success',
+          title: `Bergabung ke ${res.businessName}!`,
+          description: `Peran: ${ROLE_LABELS[res.role]} • ${res.pulledCount} data usaha disinkronkan ke perangkat ini.`,
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal bergabung ke ruang kerja tim.');
     } finally {
@@ -1022,14 +1034,24 @@ export const AuthPage: React.FC = () => {
                       </span>
                     </p>
                     {joinServerPreview && (
-                      <p className="text-[11px] text-muted-foreground">
-                        Status Keamanan:{' '}
-                        <strong>
-                          {joinServerPreview.requiresPin
-                            ? `Wajib PIN Verifikasi 6 angka (sisa ${joinServerPreview.remainingAttempts}x percobaan)`
-                            : 'Undangan standar'}
-                        </strong>
-                      </p>
+                      <>
+                        <p className="text-[11px] text-muted-foreground">
+                          Email Terdaftar:{' '}
+                          <strong>
+                            {joinServerPreview.hasEmail
+                              ? joinServerPreview.maskedEmail
+                              : 'Belum diisi Owner (isi di bawah)'}
+                          </strong>
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Status Keamanan:{' '}
+                          <strong>
+                            {joinServerPreview.requiresPin
+                              ? `Wajib PIN Verifikasi 6 angka (sisa ${joinServerPreview.remainingAttempts}x percobaan)`
+                              : 'Undangan standar'}
+                          </strong>
+                        </p>
+                      </>
                     )}
                   </div>
                 )}
@@ -1077,6 +1099,26 @@ export const AuthPage: React.FC = () => {
                   </div>
                 </div>
 
+                {(!joinServerPreview || !joinServerPreview.hasEmail) && (
+                  <div>
+                    <Label htmlFor="join-email">
+                      Email Anggota {joinServerPreview && !joinServerPreview.hasEmail ? '*' : '(opsional jika sudah diisi Owner)'}
+                    </Label>
+                    <Input
+                      id="join-email"
+                      data-testid="join-email-input"
+                      type="email"
+                      value={joinEmail}
+                      onChange={(e) => setJoinEmail(e.target.value)}
+                      placeholder="staf@usahaanda.id"
+                      required={Boolean(joinServerPreview && !joinServerPreview.hasEmail)}
+                    />
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      Digunakan untuk verifikasi email seperti Owner, pemulihan akun, dan notifikasi tugas gratis via email.
+                    </p>
+                  </div>
+                )}
+
                 <div>
                   <Label htmlFor="join-password">Buat Password Lokal Perangkat Ini (min. 6 karakter) *</Label>
                   <Input
@@ -1090,6 +1132,20 @@ export const AuthPage: React.FC = () => {
                     required
                   />
                 </div>
+
+                <label className="flex items-start gap-2.5 rounded-lg border border-[#20A88A]/30 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="join-setup-security-checkbox"
+                    checked={setupSecurityAfterJoin}
+                    onChange={(e) => setSetupSecurityAfterJoin(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-foreground leading-snug">
+                    <strong>Langsung verifikasi Email &amp; pasang 2FAS Auth</strong> setelah bergabung{' '}
+                    <span className="text-muted-foreground">(seperti Owner — membuka notifikasi email gratis &amp; pemulihan akun)</span>.
+                  </span>
+                </label>
 
                 <details className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-[11px]">
                   <summary className="cursor-pointer font-semibold text-muted-foreground">

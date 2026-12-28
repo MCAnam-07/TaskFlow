@@ -29,6 +29,7 @@ import {
   Input,
   Label,
   Select,
+  Switch,
 } from '@/presentation/components/ui/primitives';
 import { formatDateTime } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
@@ -44,6 +45,7 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
   const session = useAppStore((s) => s.session);
   const activeBusiness = useAppStore((s) => s.activeBusiness);
   const cloudSyncStatus = useAppStore((s) => s.cloudSyncStatus);
+  const getAuthContext = useAppStore((s) => s.getAuthContext);
   const refreshWorkspace = useAppStore((s) => s.refreshWorkspace);
   const notify = useAppStore((s) => s.notify);
 
@@ -84,7 +86,7 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
     if (!container || !session) return;
     setLoading(true);
     try {
-      const s = await container.auth.getAccountSecurityStatus(session.userId);
+      const s = await container.auth.getAccountSecurityStatus(session.userId, session.businessId);
       setStatus(s);
       setEmailInput((prev) => (prev ? prev : s.email));
     } catch (err) {
@@ -123,6 +125,7 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
         const res = await container.cloudSync.verifyEmailMagicLinkToken({
           accessToken,
           userId: session.userId,
+          ctx: getAuthContext() ?? undefined,
         });
         await loadSecurityStatus();
         notify({
@@ -138,7 +141,7 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
         });
       }
     })();
-  }, [container, session, loadSecurityStatus, notify]);
+  }, [container, session, getAuthContext, loadSecurityStatus, notify]);
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -183,16 +186,59 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
       setStatus(updated);
       setEmailConfirmPassword('');
       setOtpSent(false);
+      const ctx = getAuthContext();
+      if (ctx) {
+        await container.cloudSync
+          .syncMyEmailPreferences(ctx, {
+            email: updated.email,
+            emailVerifiedAt: updated.emailVerifiedAt,
+            emailNotificationsEnabled: updated.emailNotificationsEnabled,
+          })
+          .catch(() => {});
+      }
       await refreshWorkspace();
       setEmailFeedback({
         type: 'success',
-        message: `Email akun disimpan: ${updated.email}. Anda kini dapat masuk memakai email ini dan mengirim verifikasi OTP jika online.`,
+        message: `Email akun disimpan: ${updated.email}. Anda kini dapat masuk memakai email ini, verifikasi OTP gratis ($0), dan menerima notifikasi tugas lewat email.`,
       });
       notify({ type: 'success', title: 'Email akun berhasil disimpan' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memperbarui email.';
       setEmailFeedback({ type: 'error', message: msg });
       notify({ type: 'error', title: 'Gagal memperbarui email', description: msg });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleEmailNotif = async (enabled: boolean) => {
+    const ctx = getAuthContext();
+    if (!container || !session || !ctx) return;
+    setBusy(true);
+    try {
+      const updated = await container.auth.setEmailNotificationsEnabled(
+        session.userId,
+        session.businessId,
+        enabled,
+      );
+      setStatus(updated);
+      await container.cloudSync
+        .syncMyEmailPreferences(ctx, {
+          email: updated.email || undefined,
+          emailVerifiedAt: updated.emailVerifiedAt,
+          emailNotificationsEnabled: enabled,
+        })
+        .catch(() => {});
+      notify({
+        type: 'success',
+        title: enabled ? 'Notifikasi email diaktifkan' : 'Notifikasi email dimatikan',
+      });
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Gagal menyimpan preferensi email',
+        description: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setBusy(false);
     }
@@ -229,13 +275,14 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
         email: status.email,
         otpCode: otpInput,
         userId: session.userId,
+        ctx: getAuthContext() ?? undefined,
       });
       setOtpInput('');
       setOtpSent(false);
       await loadSecurityStatus();
       setEmailFeedback({
         type: 'success',
-        message: `Email ${res.verifiedEmail} berhasil terverifikasi!`,
+        message: `Email ${res.verifiedEmail} berhasil terverifikasi! Notifikasi email gratis & pemulihan akun kini siap digunakan.`,
       });
       notify({ type: 'success', title: 'Email terverifikasi!' });
     } catch (err) {
@@ -281,6 +328,10 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
       setFreshRecoveryCodes(totpDraft.recoveryCodes);
       setTotpDraft(null);
       setTotpVerifyCode('');
+      const ctx = getAuthContext();
+      if (ctx) {
+        await container.cloudSync.syncMyEmailPreferences(ctx, { totpEnabled: true }).catch(() => {});
+      }
       notify({
         type: 'success',
         title: `2FA (${selectedProvider}) Aktif!`,
@@ -396,7 +447,7 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
                 <Mail className="h-4 w-4 text-[#20A88A]" /> Email Akun &amp; Verifikasi Email
               </CardTitle>
               <CardDescription>
-                Digunakan untuk masuk ke aplikasi, manajemen usaha, serta pemulihan jika lupa password (verifikasi email via Supabase Auth).
+                Berlaku untuk Owner maupun seluruh anggota tim: digunakan untuk login, notifikasi pesan/tugas gratis ($0) lewat email, serta pemulihan jika lupa password (verifikasi via Supabase Auth).
               </CardDescription>
             </div>
             <div className="flex items-center gap-1.5">
@@ -431,14 +482,14 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
 
           <form onSubmit={(e) => void handleUpdateEmail(e)} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <div>
-              <Label htmlFor="sec-account-email">Alamat Email Pemilik / Akun *</Label>
+              <Label htmlFor="sec-account-email">Alamat Email Akun Anda *</Label>
               <Input
                 id="sec-account-email"
                 data-testid="input-account-email"
                 type="email"
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="owner@usahaanda.id"
+                placeholder="nama@usahaanda.id"
                 required
               />
             </div>
@@ -473,8 +524,8 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     {status.emailVerifiedAt
-                      ? `Terverifikasi pada ${formatDateTime(status.emailVerifiedAt, tz)}.`
-                      : 'Kirim kode OTP / tautan verifikasi nyata ke inbox Anda menggunakan Supabase Auth gratis ($0).'}
+                      ? `Terverifikasi pada ${formatDateTime(status.emailVerifiedAt, tz)}. Siap untuk pemulihan akun & notifikasi email gratis.`
+                      : 'Kirim kode OTP / tautan verifikasi nyata ke inbox Anda menggunakan Supabase Auth gratis ($0) — sama untuk Owner & seluruh anggota tim.'}
                   </p>
                 </div>
                 {cloudSyncStatus.configured ? (
@@ -522,6 +573,22 @@ export const AccountSecuritySettingsTab: React.FC<AccountSecuritySettingsTabProp
                   </Button>
                 </form>
               )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+                <div>
+                  <p className="font-semibold text-foreground">
+                    Notifikasi Pesan &amp; Pengingat Tugas Lewat Email (Gratis Rp 0)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Kirim pemberitahuan tugas baru, komentar, dan tenggat ke {status.email} saat email sudah terverifikasi.
+                  </p>
+                </div>
+                <Switch
+                  checked={status.emailNotificationsEnabled}
+                  ariaLabel="Terima notifikasi lewat email"
+                  onCheckedChange={(checked) => void handleToggleEmailNotif(checked)}
+                />
+              </div>
             </div>
           )}
         </CardContent>

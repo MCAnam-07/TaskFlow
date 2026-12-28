@@ -111,4 +111,45 @@ Panduan ini menjelaskan cara menghubungkan **TaskFlow UMKM** ke **Supabase (Free
      ```
   6. Di aplikasi Web PWA (Vercel), buka **Pengaturan → Notifikasi & Pengingat → Aktifkan Web Push Latar Belakang**.
 
+---
+
+## 7. Email Anggota Tim (Non-Owner), Verifikasi Seperti Owner & Notifikasi Email Gratis (\$0)
+
+1. **Email Wajib & Verifikasi Setara Owner:**
+   - Saat Owner menambahkan anggota tim (**Administrator / Supervisor / Staff / Viewer**), **Email Anggota** kini wajib diisi.
+   - Setelah anggota bergabung lewat **Kode Verifikasi (`XXXX-XXXX`) + PIN 6 angka**, anggota otomatis diarahkan ke **Pengaturan → Keamanan, Email & 2FA** untuk melakukan **Verifikasi Email OTP / Magic Link** (Supabase Auth gratis \$0) dan memasang **2FAS Auth** — persis seperti Owner.
+   - Status **Email Terverifikasi** otomatis tersinkronisasi aman ke server lewat RPC `tf_update_my_email_prefs` (khusus data email dirinya sendiri, tidak bisa mengubah role!) dan langsung tampil di kartu anggota milik Owner.
+2. **Notifikasi Pesan, Tugas Baru, Komentar & Tenggat Lewat Email (100% Gratis \$0 — Tanpa Kartu Kredit):**
+   - Edge Function [`supabase/functions/send-push-reminders/index.ts`](../supabase/functions/send-push-reminders/index.ts) otomatis mengirim notifikasi ke email anggota yang **aktif** dan **emailnya sudah terverifikasi** (serta menyalakan sakelar *Terima Email*).
+   - Pilih salah satu penyedia **100% gratis (\$0)** berikut cukup lewat Supabase Edge Function Secrets:
+     - **Opsi 1 — Paling Mudah untuk UMKM (\$0 pakai Gmail pribadi, TANPA beli domain & TANPA kartu kredit, ~100 email/hari):**
+       1. Buka [script.google.com](https://script.google.com) dengan akun Gmail Anda → **New project**.
+       2. Tempel seluruh isi [`docs/gas-email-relay.gs`](gas-email-relay.gs), ganti `RELAY_SECRET` dengan teks acak panjang, lalu **Deploy → New deployment → Web app** (*Execute as: Me*, *Who has access: Anyone*).
+       3. Pasang secret di Supabase:
+          ```bash
+          npx supabase secrets set \
+            EMAIL_PROVIDER="apps_script" \
+            APPS_SCRIPT_WEBHOOK_URL="https://script.google.com/macros/s/XXXX/exec" \
+            APPS_SCRIPT_SECRET="<RELAY_SECRET_YANG_SAMA>" \
+            APP_PUBLIC_URL="https://taskflow-umkm.vercel.app"
+          npx supabase functions deploy send-push-reminders --no-verify-jwt
+          ```
+     - **Opsi 2 — Brevo Free (\$0 selamanya, 300 email/hari tanpa kartu kredit):**
+       ```bash
+       npx supabase secrets set \
+         EMAIL_PROVIDER="brevo" \
+         BREVO_API_KEY="xkeysib-..." \
+         EMAIL_FROM="notifikasi@usahaanda.id" \
+         EMAIL_FROM_NAME="TaskFlow UMKM"
+       ```
+     - **Opsi 3 — Resend Free (\$0 selamanya, 3.000 email/bulan tanpa kartu kredit):**
+       ```bash
+       npx supabase secrets set \
+         EMAIL_PROVIDER="resend" \
+         RESEND_API_KEY="re_..." \
+         EMAIL_FROM="notifikasi@usahaanda.id"
+       ```
+   - *(Opsional tanpa server)* Di modal undangan tim, tersedia juga tombol **Kirim Email (Gratis, Tanpa PIN)** berbasis `mailto:` yang langsung membuka aplikasi email perangkat tanpa biaya maupun konfigurasi server.
+
+
 

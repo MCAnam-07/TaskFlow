@@ -1,8 +1,20 @@
-import { Cloud, Copy, KeyRound, Link2, Plus, RefreshCw, Shield, ShieldCheck, Users } from 'lucide-react';
+import {
+  Cloud,
+  Copy,
+  KeyRound,
+  Link2,
+  Mail,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Shield,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import * as React from 'react';
 import type { CreatedTeamInvite } from '@/application/services/cloud-sync.service';
 import type { MemberWorkloadSummary } from '@/application/services/team.service';
-import type { AuditLog, RoleCode } from '@/domain/entities/types';
+import type { AuditLog, BusinessMember, RoleCode } from '@/domain/entities/types';
 import {
   hasPermission,
   ROLE_DESCRIPTIONS,
@@ -28,6 +40,14 @@ import { useAppStore } from '@/presentation/store/app-store';
 
 const ROLES: RoleCode[] = ['owner', 'administrator', 'supervisor', 'staff', 'viewer'];
 
+function suggestMemberUsernameFromEmail(rawEmail: string): string {
+  const local = rawEmail.trim().toLowerCase().split('@')[0] ?? '';
+  return local
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 24);
+}
+
 export const TeamPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
   const session = useAppStore((s) => s.session);
@@ -50,9 +70,17 @@ export const TeamPage: React.FC = () => {
   const [jobTitle, setJobTitle] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [email, setEmail] = React.useState('');
+  const [emailNotifEnabled, setEmailNotifEnabled] = React.useState(true);
   const [roleCode, setRoleCode] = React.useState<RoleCode>('staff');
   const [username, setUsername] = React.useState('');
+  const [usernameTouched, setUsernameTouched] = React.useState(false);
   const [password, setPassword] = React.useState('');
+
+  // Quick edit email / contact modal for existing or legacy members
+  const [editingMember, setEditingMember] = React.useState<BusinessMember | null>(null);
+  const [editEmail, setEditEmail] = React.useState('');
+  const [editPhone, setEditPhone] = React.useState('');
+  const [editEmailNotif, setEditEmailNotif] = React.useState(true);
 
   // Multi-device Online Invite Modal
   const [inviteLoadingId, setInviteLoadingId] = React.useState<string | null>(null);
@@ -95,6 +123,7 @@ export const TeamPage: React.FC = () => {
         job_title: jobTitle || 'Staf Operasional',
         phone,
         email,
+        email_notifications_enabled: emailNotifEnabled,
         role_code: roleCode,
         username: username.trim() || undefined,
         password: password.trim() || undefined,
@@ -104,20 +133,48 @@ export const TeamPage: React.FC = () => {
       setJobTitle('');
       setPhone('');
       setEmail('');
+      setEmailNotifEnabled(true);
       setUsername('');
+      setUsernameTouched(false);
       setPassword('');
       bumpRevision();
       notify({
         type: 'success',
         title: 'Anggota tim berhasil ditambahkan',
         description: cloudSyncStatus.bound
-          ? 'Klik "Undang Perangkat" pada kartu anggota untuk menyambungkan HP/laptop mereka.'
-          : undefined,
+          ? 'Klik "Buat Kode Undangan Tim" pada kartu anggota agar mereka bisa gabung & memverifikasi emailnya.'
+          : 'Email anggota tersimpan untuk login, verifikasi akun & notifikasi email gratis.',
       });
     } catch (err) {
       notify({
         type: 'error',
         title: 'Gagal menambah anggota',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleSaveMemberContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ctx = getAuthContext();
+    if (!container || !ctx || !editingMember) return;
+    try {
+      await container.team.updateMember(ctx, editingMember.id, {
+        email: editEmail,
+        phone: editPhone,
+        email_notifications_enabled: editEmailNotif,
+      });
+      setEditingMember(null);
+      bumpRevision();
+      notify({
+        type: 'success',
+        title: 'Email & preferensi notifikasi anggota diperbarui',
+        description: 'Jika alamat email diganti, anggota perlu melakukan verifikasi email ulang di menu Pengaturan.',
+      });
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Gagal memperbarui email anggota',
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -213,18 +270,41 @@ export const TeamPage: React.FC = () => {
             <Card key={w.member.id}>
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-[#16324F] text-white flex items-center justify-center font-bold text-sm">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-10 w-10 rounded-full bg-[#16324F] text-white flex items-center justify-center font-bold text-sm shrink-0">
                       {w.member.full_name.slice(0, 1).toUpperCase()}
                     </div>
-                    <div>
-                      <p className="font-bold text-sm text-foreground">{w.member.full_name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {w.member.job_title || 'Anggota'} • {w.member.phone || w.member.email || '-'}
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-foreground truncate">{w.member.full_name}</p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {w.member.job_title || 'Anggota'} {w.member.phone ? `• ${w.member.phone}` : ''}
                       </p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground font-mono truncate max-w-[200px]">
+                          <Mail className="h-3 w-3 text-[#20A88A] shrink-0" />
+                          {w.member.email || 'Belum ada email'}
+                        </span>
+                        {w.member.email ? (
+                          <Badge
+                            variant={w.emailVerifiedAt ? 'teal' : 'amber'}
+                            className="text-[10px]"
+                          >
+                            {w.emailVerifiedAt ? 'Email Terverifikasi' : 'Belum Verifikasi'}
+                          </Badge>
+                        ) : (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Wajib Isi Email
+                          </Badge>
+                        )}
+                        {w.member.email && w.emailNotificationsEnabled && (
+                          <Badge variant="neutral" className="text-[10px]">
+                            Notif Email Aktif
+                          </Badge>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <Badge variant={w.member.is_active ? 'teal' : 'neutral'}>
+                  <Badge variant={w.member.is_active ? 'teal' : 'neutral'} className="shrink-0">
                     {w.member.is_active ? 'Aktif' : 'Nonaktif'}
                   </Badge>
                 </div>
@@ -322,7 +402,20 @@ export const TeamPage: React.FC = () => {
                     </div>
 
                     {w.member.is_active && (
-                      <div className="flex justify-end">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid={`btn-edit-member-email-${w.member.id}`}
+                          onClick={() => {
+                            setEditingMember(w.member);
+                            setEditEmail(w.member.email || '');
+                            setEditPhone(w.member.phone || '');
+                            setEditEmailNotif(w.emailNotificationsEnabled);
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit Email
+                        </Button>
                         <Button
                           size="sm"
                           variant={cloudSyncStatus.bound ? 'secondary' : 'outline'}
@@ -403,17 +496,38 @@ export const TeamPage: React.FC = () => {
         </Card>
       )}
 
-      {/* Add Member Modal */}
+      {/* Add Member Modal (Mandatory Email + Free Email Notifications + Verification Parity with Owner) */}
       <Modal
         open={modalOpen}
         onOpenChange={setModalOpen}
         title="Tambah Anggota Tim"
-        description="Membuat profil anggota beserta peran RBAC. Setelah disimpan, Anda dapat mengundangnya ke HP/laptop lain."
+        description="Email anggota wajib diisi agar anggota dapat memverifikasi akun seperti Owner, memulihkan password, dan menerima notifikasi tugas gratis via email."
       >
         <form onSubmit={(e) => void handleAddMember(e)} className="space-y-3">
-          <div>
-            <Label htmlFor="mem-name">Nama Lengkap *</Label>
-            <Input id="mem-name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="mem-name">Nama Lengkap *</Label>
+              <Input id="mem-name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Siti Rahma" required />
+            </div>
+            <div>
+              <Label htmlFor="mem-email">Email Anggota *</Label>
+              <Input
+                id="mem-email"
+                data-testid="input-member-email"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEmail(val);
+                  if (!usernameTouched) {
+                    const suggested = suggestMemberUsernameFromEmail(val);
+                    if (suggested) setUsername(suggested);
+                  }
+                }}
+                placeholder="staf@usahaanda.id"
+                required
+              />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -431,20 +545,36 @@ export const TeamPage: React.FC = () => {
               </Select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="mem-phone">Kontak / WA</Label>
-              <Input id="mem-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor="mem-email">Email</Label>
-              <Input id="mem-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
+          <div>
+            <Label htmlFor="mem-phone">Kontak / WA</Label>
+            <Input id="mem-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0812xxxxxxxx" />
           </div>
+
+          <label className="flex items-start gap-2.5 rounded-lg border border-[#20A88A]/30 bg-[#DFF5EF]/40 dark:bg-[#123d35]/30 p-2.5 text-[11px] cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="checkbox-member-email-notif"
+              checked={emailNotifEnabled}
+              onChange={(e) => setEmailNotifEnabled(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="text-foreground leading-snug">
+              <strong>Aktifkan notifikasi tugas &amp; pesan lewat email (Gratis Rp 0)</strong> — terkirim otomatis setelah anggota memverifikasi emailnya (seperti Owner).
+            </span>
+          </label>
+
           <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
             <div>
               <Label htmlFor="mem-user">Username Login (Opsional)</Label>
-              <Input id="mem-user" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="otomatis jika kosong" />
+              <Input
+                id="mem-user"
+                value={username}
+                onChange={(e) => {
+                  setUsernameTouched(true);
+                  setUsername(e.target.value);
+                }}
+                placeholder="otomatis dari email"
+              />
             </div>
             <div>
               <Label htmlFor="mem-pass">Password Awal (Opsional)</Label>
@@ -452,12 +582,63 @@ export const TeamPage: React.FC = () => {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>Batal</Button>
-            <Button type="submit" variant="accent">
+            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Batal</Button>
+            <Button type="submit" variant="accent" data-testid="btn-save-member">
               <Users className="h-4 w-4" /> Simpan Anggota
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Edit Existing Member Email & Notification Preference Modal */}
+      <Modal
+        open={Boolean(editingMember)}
+        onOpenChange={(open) => {
+          if (!open) setEditingMember(null);
+        }}
+        title={editingMember ? `Edit Email — ${editingMember.full_name}` : 'Edit Email Anggota'}
+        description="Perbarui email aktif anggota agar bisa memverifikasi akun (OTP/tautan gratis) & menerima notifikasi pesan via email."
+      >
+        {editingMember && (
+          <form onSubmit={(e) => void handleSaveMemberContact(e)} className="space-y-3 text-xs">
+            <div>
+              <Label htmlFor="edit-mem-email">Email Anggota *</Label>
+              <Input
+                id="edit-mem-email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="staf@usahaanda.id"
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="edit-mem-phone">Kontak / WA</Label>
+              <Input
+                id="edit-mem-phone"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                placeholder="0812xxxxxxxx"
+              />
+            </div>
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border p-2.5 cursor-pointer">
+              <span className="font-semibold text-foreground">Notifikasi Pesan &amp; Tugas via Email (Gratis)</span>
+              <Switch
+                checked={editEmailNotif}
+                ariaLabel="Aktifkan notifikasi email anggota"
+                onCheckedChange={setEditEmailNotif}
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setEditingMember(null)}>
+                Batal
+              </Button>
+              <Button type="submit" variant="accent">
+                Simpan Perubahan
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Created Multi-Device Invite Modal (Kode Verifikasi + PIN 6 Angka) */}
@@ -478,6 +659,11 @@ export const TeamPage: React.FC = () => {
             <div className="flex items-center justify-between rounded-lg bg-[#DFF5EF]/60 dark:bg-[#123d35]/50 p-3">
               <div>
                 <p className="font-bold text-foreground">{createdInvite.memberName}</p>
+                {createdInvite.memberEmail && (
+                  <p className="text-[11px] font-mono text-muted-foreground">
+                    {createdInvite.memberEmail}
+                  </p>
+                )}
                 <p className="text-[11px] text-muted-foreground">
                   Berlaku {createdInvite.expiresHours} jam • Kedaluwarsa:{' '}
                   {formatDateTime(createdInvite.expiresAt, tz)}
@@ -612,8 +798,17 @@ export const TeamPage: React.FC = () => {
               </div>
             )}
 
-            {/* WhatsApp Copy Buttons */}
+            {/* Share Buttons: Free Mailto (No PIN) + WhatsApp */}
             <div className="flex flex-wrap justify-end gap-2 pt-1">
+              {createdInvite.mailtoUrl && (
+                <a
+                  href={createdInvite.mailtoUrl}
+                  data-testid="link-invite-mailto"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted transition"
+                >
+                  <Mail className="h-3.5 w-3.5 text-[#20A88A]" /> Kirim Email (Gratis, Tanpa PIN)
+                </a>
+              )}
               <Button
                 type="button"
                 variant="outline"

@@ -135,7 +135,14 @@ export const createEventSchema = z.object({
 
 export const createMemberSchema = z.object({
   full_name: z.string().trim().min(2, 'Nama anggota minimal 2 karakter').max(120),
-  email: z.string().trim().email('Format email tidak valid').or(z.literal('')).default(''),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Email anggota tim wajib diisi untuk verifikasi akun & notifikasi pesan')
+    .email('Format email anggota tidak valid')
+    .max(160)
+    .transform((v) => v.toLowerCase()),
+  email_notifications_enabled: z.boolean().default(true),
   phone: z.string().trim().max(30).default(''),
   job_title: z.string().trim().max(100).default('Staf'),
   role_code: roleCodeSchema.default('staff'),

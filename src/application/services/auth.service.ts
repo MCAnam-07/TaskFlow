@@ -51,6 +51,7 @@ export interface AccountSecurityStatus {
   fullName: string;
   email: string;
   emailVerifiedAt: string | null;
+  emailNotificationsEnabled: boolean;
   totpEnabled: boolean;
   totpProviderLabel: string | null;
   totpEnrolledAt: string | null;
@@ -424,17 +425,28 @@ export class AuthService {
     }
   }
 
-  public async getAccountSecurityStatus(userId: string): Promise<AccountSecurityStatus> {
+  public async getAccountSecurityStatus(
+    userId: string,
+    businessId?: string,
+  ): Promise<AccountSecurityStatus> {
     const user = await this.userRepo.getById(userId);
     if (!user) throw new AuthError('Akun pengguna tidak ditemukan.');
-    const email = (user.email ?? '').trim().toLowerCase();
+    const allMembers = await this.storage.getAll('business_members');
+    const membership =
+      (businessId
+        ? allMembers.find((m) => m.user_id === userId && m.business_id === businessId)
+        : null) ?? allMembers.find((m) => m.user_id === userId && m.is_active);
+    const email = (user.email ?? membership?.email ?? '').trim().toLowerCase();
+    const emailVerifiedAt = user.email_verified_at ?? membership?.email_verified_at ?? null;
+    const emailNotificationsEnabled = membership?.email_notifications_enabled ?? true;
     const totpEnabled = Boolean(user.totp_enabled && user.totp_secret);
     return {
       userId: user.id,
       username: user.username,
       fullName: user.full_name,
       email,
-      emailVerifiedAt: user.email_verified_at ?? null,
+      emailVerifiedAt,
+      emailNotificationsEnabled,
       totpEnabled,
       totpProviderLabel: user.totp_provider_label ?? null,
       totpEnrolledAt: user.totp_enrolled_at ?? null,
@@ -445,7 +457,38 @@ export class AuthService {
   }
 
   /**
-   * Lets existing users/owners add or update their account email (e.g., migrating legacy accounts created without email).
+   * Lets any user (Owner or non-Owner team member) toggle email notifications for their own account.
+   */
+  public async setEmailNotificationsEnabled(
+    userId: string,
+    businessId: string,
+    enabled: boolean,
+  ): Promise<AccountSecurityStatus> {
+    const user = await this.userRepo.getById(userId);
+    if (!user) throw new AuthError('Pengguna tidak ditemukan.');
+
+    const members = await this.storage.queryByBusiness('business_members', businessId);
+    const myMembership = members.find((m) => m.user_id === userId);
+    if (myMembership) {
+      await this.storage.put('business_members', {
+        ...myMembership,
+        email_notifications_enabled: enabled,
+        updated_at: nowIso(),
+        version: myMembership.version + 1,
+      });
+    }
+
+    await this.recordUserSecurityAudit(
+      user,
+      'email_notifications_updated',
+      `Notifikasi pesan/pengingat via email ${enabled ? 'diaktifkan' : 'dinonaktifkan'} untuk akun ${user.email || user.username}.`,
+    );
+
+    return await this.getAccountSecurityStatus(userId, businessId);
+  }
+
+  /**
+   * Lets existing users/owners/team members add or update their account email.
    */
   public async updateAccountEmail(
     userId: string,
@@ -472,19 +515,21 @@ export class AuthService {
 
     const previousEmail = (user.email ?? '').trim().toLowerCase();
     const isUnchanged = previousEmail === normalizedEmail;
+    const nextVerifiedAt = isUnchanged ? (user.email_verified_at ?? null) : null;
 
     await this.userRepo.update(userId, {
       email: normalizedEmail,
-      email_verified_at: isUnchanged ? (user.email_verified_at ?? null) : null,
+      email_verified_at: nextVerifiedAt,
     });
 
-    // Sync updated email to user's memberships and owner's businesses that had empty/old email
+    // Sync updated email & verification state to user's memberships and owner's businesses
     const allMembers = await this.storage.getAll('business_members');
     const myMemberships = allMembers.filter((m) => m.user_id === userId);
     for (const mem of myMemberships) {
       await this.storage.put('business_members', {
         ...mem,
         email: normalizedEmail,
+        email_verified_at: nextVerifiedAt,
         updated_at: nowIso(),
         version: mem.version + 1,
       });
@@ -508,6 +553,7 @@ export class AuthService {
 
   /**
    * Marks an account email as verified after cryptographic proof from Supabase Email OTP / Magic Link.
+   * Updates both local `users` and `business_members` records (identical for Owner & non-Owner members).
    */
   public async markEmailVerified(
     userId: string,
@@ -524,10 +570,23 @@ export class AuthService {
       );
     }
 
+    const verifiedAt = nowIso();
     await this.userRepo.update(userId, {
       email: cleanVerified,
-      email_verified_at: nowIso(),
+      email_verified_at: verifiedAt,
     });
+
+    const allMembers = await this.storage.getAll('business_members');
+    const myMemberships = allMembers.filter((m) => m.user_id === userId);
+    for (const mem of myMemberships) {
+      await this.storage.put('business_members', {
+        ...mem,
+        email: cleanVerified,
+        email_verified_at: verifiedAt,
+        updated_at: verifiedAt,
+        version: mem.version + 1,
+      });
+    }
 
     const updatedUser = (await this.userRepo.getById(userId)) ?? user;
     await this.recordUserSecurityAudit(

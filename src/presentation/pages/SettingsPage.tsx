@@ -509,7 +509,10 @@ export const SettingsPage: React.FC = () => {
           </Card>
         </div>
       ) : tab === 'notifications' ? (
-        <NotificationSettingsTab onOpenSyncTab={() => setTab('sync')} />
+        <NotificationSettingsTab
+          onOpenSyncTab={() => setTab('sync')}
+          onOpenSecurityTab={() => setTab('security')}
+        />
       ) : tab === 'security' ? (
         <AccountSecuritySettingsTab onOpenSyncTab={() => setTab('sync')} />
       ) : tab === 'backup' ? (

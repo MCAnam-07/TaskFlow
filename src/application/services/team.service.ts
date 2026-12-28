@@ -6,7 +6,11 @@ import {
 } from '@/domain/errors/domain-errors';
 import { assertPermission, type AuthContext } from '@/domain/permissions/rbac';
 import type { StorageAdapter } from '@/domain/ports/storage.port';
-import { createMemberSchema, parseOrThrow } from '@/domain/schemas/validation';
+import {
+  createMemberSchema,
+  parseOrThrow,
+  updateEmailSchema,
+} from '@/domain/schemas/validation';
 import { evaluateLicensePolicy, isTaskOverdue } from '@/domain/services/domain-calculators';
 import { hashSecret } from '@/infrastructure/crypto/crypto.service';
 import { GlobalRepository, TenantRepository } from '@/infrastructure/repositories/base.repository';
@@ -15,6 +19,8 @@ import type { AuditService } from './audit.service';
 
 export interface MemberWorkloadSummary {
   member: BusinessMember;
+  emailVerifiedAt: string | null;
+  emailNotificationsEnabled: boolean;
   openTasks: number;
   inProgressTasks: number;
   completedTasks: number;
@@ -47,10 +53,12 @@ export class TeamService {
 
   public async getWorkloadSummaries(ctx: AuthContext): Promise<MemberWorkloadSummary[]> {
     assertPermission(ctx, 'team:read');
-    const [members, tasks] = await Promise.all([
+    const [members, tasks, users] = await Promise.all([
       this.memberRepo.list(ctx.businessId),
       this.taskRepo.list(ctx.businessId),
+      this.userRepo.getAll(),
     ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
     const now = nowIso();
 
     return members.map((member) => {
@@ -63,9 +71,14 @@ export class TeamService {
       const overdueTasks = assigned.filter((t) => isTaskOverdue(t, now)).length;
       const completionRate =
         assigned.length === 0 ? 0 : Math.round((completedTasks / assigned.length) * 100);
+      const linkedUser = userById.get(member.user_id);
+      const emailVerifiedAt = member.email_verified_at ?? linkedUser?.email_verified_at ?? null;
+      const emailNotificationsEnabled = member.email_notifications_enabled ?? true;
 
       return {
         member,
+        emailVerifiedAt,
+        emailNotificationsEnabled,
         openTasks,
         inProgressTasks,
         completedTasks,
@@ -79,7 +92,8 @@ export class TeamService {
     assertPermission(ctx, 'team:manage');
     const data = parseOrThrow(createMemberSchema, input);
 
-    const activeMembers = (await this.memberRepo.list(ctx.businessId)).filter((m) => m.is_active);
+    const existingMembers = await this.memberRepo.list(ctx.businessId);
+    const activeMembers = existingMembers.filter((m) => m.is_active);
     const licenses = await this.licenseRepo.getAll();
     const latestLicense = licenses.sort((a, b) => b.verified_at.localeCompare(a.verified_at))[0] ?? null;
     const policy = evaluateLicensePolicy(latestLicense);
@@ -89,15 +103,47 @@ export class TeamService {
       );
     }
 
-    const slugBase = data.full_name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '.')
+    const normalizedEmail = data.email.trim().toLowerCase();
+    if (
+      existingMembers.some(
+        (m) => m.email && m.email.trim().toLowerCase() === normalizedEmail,
+      )
+    ) {
+      throw new ValidationError(
+        `Email "${normalizedEmail}" sudah terdaftar pada anggota lain di usaha ini.`,
+      );
+    }
+
+    const emailLocalPart = normalizedEmail
+      .split('@')[0]
+      ?.replace(/[^a-z0-9._-]+/g, '.')
       .replace(/^\.+|\.+$/g, '')
-      .slice(0, 20) || 'staf';
-    const username = (data.username?.toLowerCase() || `${slugBase}.${generateUuid().slice(0, 4)}`).trim();
+      .slice(0, 20);
+    const slugBase =
+      emailLocalPart && emailLocalPart.length >= 3
+        ? emailLocalPart
+        : data.full_name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '.')
+            .replace(/^\.+|\.+$/g, '')
+            .slice(0, 20) || 'staf';
     const existingUsers = await this.userRepo.getAll({ includeDeleted: true });
+    if (
+      existingUsers.some(
+        (u) => !u.deleted_at && u.email && u.email.trim().toLowerCase() === normalizedEmail,
+      )
+    ) {
+      throw new ValidationError(
+        `Email "${normalizedEmail}" sudah digunakan oleh akun lain di perangkat ini.`,
+      );
+    }
+
+    let username = (data.username?.toLowerCase() || slugBase).trim();
     if (existingUsers.some((u) => u.username.toLowerCase() === username)) {
-      throw new ValidationError(`Username "${username}" sudah digunakan.`);
+      if (data.username?.trim()) {
+        throw new ValidationError(`Username "${username}" sudah digunakan.`);
+      }
+      username = `${slugBase.slice(0, 15)}.${generateUuid().slice(0, 4)}`;
     }
 
     const initialPassword = data.password || 'TaskFlow123!';
@@ -109,7 +155,7 @@ export class TeamService {
       await this.userRepo.create({
         id: userId,
         username,
-        email: (data.email || '').trim().toLowerCase(),
+        email: normalizedEmail,
         email_verified_at: null,
         full_name: data.full_name,
         phone: data.phone,
@@ -132,7 +178,9 @@ export class TeamService {
         user_id: userId,
         role_code: data.role_code,
         full_name: data.full_name,
-        email: data.email,
+        email: normalizedEmail,
+        email_verified_at: null,
+        email_notifications_enabled: data.email_notifications_enabled ?? true,
         phone: data.phone,
         job_title: data.job_title,
         is_active: true,
@@ -144,7 +192,7 @@ export class TeamService {
         entityType: 'business_member',
         entityId: createdMember.id,
         action: 'created',
-        summary: `Anggota "${data.full_name}" ditambahkan dengan peran ${data.role_code}.`,
+        summary: `Anggota "${data.full_name}" (${normalizedEmail}) ditambahkan dengan peran ${data.role_code}.`,
       });
     });
 
@@ -157,6 +205,7 @@ export class TeamService {
     patch: Partial<{
       full_name: string;
       email: string;
+      email_notifications_enabled: boolean;
       phone: string;
       job_title: string;
       role_code: RoleCode;
@@ -180,13 +229,50 @@ export class TeamService {
       }
     }
 
-    const updated = await this.memberRepo.update(ctx.businessId, memberId, patch);
+    const nextPatch: Partial<BusinessMember> = { ...patch };
+    let emailChanged = false;
+    let normalizedEmail: string | null = null;
+
+    if (patch.email !== undefined) {
+      normalizedEmail = parseOrThrow(updateEmailSchema, patch.email);
+      const prevEmail = (existing.email ?? '').trim().toLowerCase();
+      emailChanged = normalizedEmail !== prevEmail;
+      if (emailChanged) {
+        const siblings = await this.memberRepo.list(ctx.businessId);
+        if (
+          siblings.some(
+            (m) => m.id !== memberId && m.email && m.email.trim().toLowerCase() === normalizedEmail,
+          )
+        ) {
+          throw new ValidationError(
+            `Email "${normalizedEmail}" sudah digunakan anggota lain di usaha ini.`,
+          );
+        }
+        nextPatch.email = normalizedEmail;
+        nextPatch.email_verified_at = null;
+      } else {
+        nextPatch.email = normalizedEmail;
+      }
+    }
+
+    const updated = await this.memberRepo.update(ctx.businessId, memberId, nextPatch);
+
+    if (normalizedEmail !== null) {
+      const linkedUser = await this.userRepo.getById(existing.user_id);
+      if (linkedUser) {
+        await this.userRepo.update(linkedUser.id, {
+          email: normalizedEmail,
+          email_verified_at: emailChanged ? null : (linkedUser.email_verified_at ?? null),
+        });
+      }
+    }
+
     await this.auditService.record(ctx, {
       module: 'team',
       entityType: 'business_member',
       entityId: memberId,
       action: 'updated',
-      summary: `Data anggota "${updated.full_name}" diperbarui (peran: ${updated.role_code}, aktif: ${updated.is_active ? 'Ya' : 'Tidak'}).`,
+      summary: `Data anggota "${updated.full_name}" diperbarui (peran: ${updated.role_code}, email: ${updated.email || '-'}, aktif: ${updated.is_active ? 'Ya' : 'Tidak'}).`,
     });
     return updated;
   }

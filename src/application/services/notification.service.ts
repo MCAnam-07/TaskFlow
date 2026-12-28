@@ -28,6 +28,9 @@ export interface NotificationSystemStatus {
   cloudWorkspaceBound: boolean;
   remoteActiveSubscriptions: number;
   remotePendingPushes: number;
+  userEmail: string;
+  emailVerified: boolean;
+  emailNotificationsEnabled: boolean;
 }
 
 export interface AlarmResyncSummary {
@@ -73,6 +76,8 @@ export class NotificationService {
   private readonly platform: PlatformAdapter;
   private readonly cloudSync: CloudSyncService;
   private readonly appSettingRepo: GlobalRepository<'app_settings'>;
+  private readonly userRepo: GlobalRepository<'users'>;
+  private readonly memberRepo: TenantRepository<'business_members'>;
   private readonly settingsRepo: TenantRepository<'business_settings'>;
   private readonly taskRepo: TenantRepository<'tasks'>;
   private readonly reminderRepo: TenantRepository<'reminders'>;
@@ -86,6 +91,8 @@ export class NotificationService {
     this.platform = platform;
     this.cloudSync = cloudSync;
     this.appSettingRepo = new GlobalRepository(storage, 'app_settings');
+    this.userRepo = new GlobalRepository(storage, 'users');
+    this.memberRepo = new TenantRepository(storage, 'business_members');
     this.settingsRepo = new TenantRepository(storage, 'business_settings');
     this.taskRepo = new TenantRepository(storage, 'tasks');
     this.reminderRepo = new TenantRepository(storage, 'reminders');
@@ -153,6 +160,8 @@ export class NotificationService {
       vapidCfg,
       binding,
       remoteQueue,
+      user,
+      member,
     ] = await Promise.all([
       this.platform.getNotificationPermissionState(),
       this.platform.checkExactAlarmPermission(),
@@ -162,7 +171,13 @@ export class NotificationService {
       this.getVapidConfig(),
       this.cloudSync.getWorkspaceBinding(ctx.businessId),
       this.cloudSync.getPushQueueStatus(ctx),
+      this.userRepo.getById(ctx.userId),
+      this.memberRepo.getById(ctx.businessId, ctx.memberId),
     ]);
+
+    const userEmail = (user?.email ?? member?.email ?? '').trim().toLowerCase();
+    const emailVerified = Boolean(user?.email_verified_at || member?.email_verified_at);
+    const emailNotificationsEnabled = member?.email_notifications_enabled ?? true;
 
     return {
       platform: this.platform.platform,
@@ -178,6 +193,9 @@ export class NotificationService {
       cloudWorkspaceBound: Boolean(binding && !binding.isRevoked),
       remoteActiveSubscriptions: remoteQueue?.activeSubscriptions ?? 0,
       remotePendingPushes: remoteQueue?.pendingPushes ?? 0,
+      userEmail,
+      emailVerified,
+      emailNotificationsEnabled,
     };
   }
 
@@ -206,6 +224,109 @@ export class NotificationService {
       allowWhileIdle: true,
     });
     return { delivered: granted, permission };
+  }
+
+  /**
+   * Queues an immediate test message on Supabase's $0 free email + push worker for the current user.
+   */
+  public async queueTestEmailNotification(ctx: AuthContext): Promise<{
+    queued: boolean;
+    recipientEmail: string;
+  }> {
+    const [user, member] = await Promise.all([
+      this.userRepo.getById(ctx.userId),
+      this.memberRepo.getById(ctx.businessId, ctx.memberId),
+    ]);
+    const email = (user?.email ?? member?.email ?? '').trim().toLowerCase();
+    if (!email) {
+      throw new ValidationError(
+        'Email akun Anda belum diisi. Tambahkan email di Pengaturan → Keamanan, Email & 2FA terlebih dahulu.',
+      );
+    }
+    const verifiedAt = user?.email_verified_at ?? member?.email_verified_at ?? null;
+    if (!verifiedAt) {
+      throw new ValidationError(
+        `Email ${email} belum diverifikasi. Lakukan verifikasi OTP/tautan di tab Keamanan, Email & 2FA agar notifikasi email gratis dapat dikirim.`,
+      );
+    }
+    if (member?.email_notifications_enabled === false) {
+      throw new ValidationError(
+        'Notifikasi email untuk akun Anda sedang dimatikan. Aktifkan sakelar notifikasi email terlebih dahulu.',
+      );
+    }
+    const binding = await this.cloudSync.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) {
+      throw new ValidationError(
+        'Aktifkan "Sinkronisasi Online (Supabase)" agar worker notifikasi email gratis ($0) dapat mengirim pesan latar belakang.',
+      );
+    }
+
+    // Ensure server has latest email + verified status before queueing
+    await this.cloudSync.syncMyEmailPreferences(ctx, {
+      email,
+      emailVerifiedAt: verifiedAt,
+      emailNotificationsEnabled: true,
+    });
+
+    const queued = await this.cloudSync.enqueuePushReminder(ctx, {
+      sourceKey: `email_test:${ctx.memberId}:${Date.now()}`,
+      targetMemberId: ctx.memberId,
+      title: 'Tes Notifikasi Email Gratis TaskFlow UMKM',
+      body: `Halo ${ctx.actorName}, jalur notifikasi email gratis ($0) untuk ${email} telah terhubung dan siap mengirim pengingat tugas serta pesan tim.`,
+      route: 'settings',
+      entityId: ctx.memberId,
+      scheduledFor: nowIso(),
+      sendEmail: true,
+    });
+    return { queued, recipientEmail: email };
+  }
+
+  /**
+   * Notifies an assigned team member when a task is assigned/re-assigned to them
+   * (triggers both Web Push & $0 Free Email channel when online).
+   */
+  public async notifyTaskAssigned(ctx: AuthContext, task: Task): Promise<boolean> {
+    if (!task.assignee_member_id || task.assignee_member_id === ctx.memberId) {
+      return false;
+    }
+    const dueLabel = task.due_date
+      ? ` • Tenggat: ${new Date(task.due_date).toLocaleDateString('id-ID')}`
+      : '';
+    return await this.cloudSync.enqueuePushReminder(ctx, {
+      sourceKey: `task_assign:${task.id}:${task.assignee_member_id}:${task.version}`,
+      targetMemberId: task.assignee_member_id,
+      title: `Tugas Baru untuk Anda: ${task.title}`,
+      body: `${ctx.actorName} menugaskan "${task.title}" (prioritas: ${task.priority}${dueLabel}).`,
+      route: 'productivity',
+      entityId: task.id,
+      scheduledFor: nowIso(),
+      sendEmail: true,
+    });
+  }
+
+  /**
+   * Notifies the task assignee when another member leaves a message/comment on their task.
+   */
+  public async notifyTaskComment(
+    ctx: AuthContext,
+    task: Task,
+    commentId: string,
+    commentText: string,
+  ): Promise<boolean> {
+    if (!task.assignee_member_id || task.assignee_member_id === ctx.memberId) {
+      return false;
+    }
+    const snippet = commentText.trim().slice(0, 180);
+    return await this.cloudSync.enqueuePushReminder(ctx, {
+      sourceKey: `task_comment:${commentId}`,
+      targetMemberId: task.assignee_member_id,
+      title: `Pesan Baru pada Tugas: ${task.title}`,
+      body: `${ctx.actorName}: "${snippet}"`,
+      route: 'productivity',
+      entityId: task.id,
+      scheduledFor: nowIso(),
+      sendEmail: true,
+    });
   }
 
   /**

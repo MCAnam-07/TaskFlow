@@ -42,12 +42,26 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       full_name: string;
       username: string;
       email: string;
+      email_verified_at: string | null;
+      email_notifications_enabled: boolean;
+      totp_enabled: boolean;
       phone: string;
       job_title: string;
       role_code: RoleCode;
       is_active: boolean;
     }
   >();
+  public readonly queuedNotifications: Array<{
+    business_id: string;
+    source_key: string;
+    target_member_id: string | null;
+    title: string;
+    body: string;
+    route: string;
+    send_email: boolean;
+    scheduled_for: string;
+  }> = [];
+  private readonly sentOtps = new Map<string, string>();
   private devices = new Map<
     string,
     {
@@ -101,6 +115,34 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       sync_seq: number;
     }
   >();
+
+  public async sendEmailOtp(_config: SupabaseEndpointConfig, email: string): Promise<void> {
+    this.sentOtps.set(email.trim().toLowerCase(), '654321');
+  }
+
+  public async verifyEmailOtp(
+    _config: SupabaseEndpointConfig,
+    email: string,
+    token: string,
+  ): Promise<{ email: string; accessToken?: string }> {
+    const clean = email.trim().toLowerCase();
+    if (this.sentOtps.get(clean) !== token.trim()) {
+      throw new Error('Kode OTP email tidak valid.');
+    }
+    this.sentOtps.delete(clean);
+    return { email: clean, accessToken: `tok_${clean}` };
+  }
+
+  private maskEmail(raw: string): string {
+    const clean = raw.trim().toLowerCase();
+    const at = clean.indexOf('@');
+    if (at <= 0) return '';
+    const local = clean.slice(0, at);
+    const domain = clean.slice(at + 1);
+    return local.length <= 2
+      ? `${local[0]}***@${domain}`
+      : `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
+  }
 
   private findDeviceByToken(businessId: string, tokenHash: string) {
     for (const d of this.devices.values()) {
@@ -156,7 +198,10 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
         user_id: String(params.p_owner_user_id),
         full_name: String(params.p_owner_name),
         username: String(params.p_owner_username || ''),
-        email: String(params.p_owner_email || ''),
+        email: String(params.p_owner_email || '').trim().toLowerCase(),
+        email_verified_at: null,
+        email_notifications_enabled: true,
+        totp_enabled: false,
         phone: '',
         job_title: 'Pemilik Usaha',
         role_code: 'owner',
@@ -192,13 +237,18 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       const expiresAt = new Date(
         Date.now() + Number(params.p_expires_hours || 24) * 3_600_000,
       ).toISOString();
+      const existingMem = this.members.get(`${bizId}:${String(params.p_target_member_id)}`);
+      const targetEmail = String(params.p_target_email || '').trim().toLowerCase();
       this.members.set(`${bizId}:${String(params.p_target_member_id)}`, {
         business_id: bizId,
         member_id: String(params.p_target_member_id),
         user_id: String(params.p_target_user_id),
         full_name: String(params.p_target_name),
         username: String(params.p_target_username || ''),
-        email: String(params.p_target_email || ''),
+        email: targetEmail,
+        email_verified_at: existingMem?.email === targetEmail ? existingMem.email_verified_at : null,
+        email_notifications_enabled: existingMem?.email_notifications_enabled ?? true,
+        totp_enabled: existingMem?.totp_enabled ?? false,
         phone: String(params.p_target_phone || ''),
         job_title: String(params.p_target_job_title || 'Anggota'),
         role_code: params.p_target_role as RoleCode,
@@ -211,7 +261,7 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
         target_member_id: String(params.p_target_member_id),
         target_name: String(params.p_target_name),
         target_username: String(params.p_target_username || ''),
-        target_email: String(params.p_target_email || ''),
+        target_email: targetEmail,
         target_phone: String(params.p_target_phone || ''),
         target_job_title: String(params.p_target_job_title || 'Anggota'),
         target_role: params.p_target_role as RoleCode,
@@ -288,6 +338,7 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
           message: 'Akun anggota ini sedang dinonaktifkan oleh Owner.',
         } as TResult;
       }
+      const rawEmail = (mem?.email || inv.target_email || '').trim().toLowerCase();
       return {
         ok: true,
         invite_code: inv.invite_code,
@@ -295,6 +346,8 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
         target_name: mem?.full_name ?? inv.target_name,
         target_username: mem?.username || inv.target_username,
         target_role: mem?.role_code ?? inv.target_role,
+        has_email: rawEmail.length > 0,
+        target_email_masked: this.maskEmail(rawEmail),
         requires_pin: Boolean(inv.verification_pin_hash),
         expires_at: inv.expires_at,
         remaining_attempts: Math.max(0, inv.max_failed_attempts - inv.failed_attempts),
@@ -383,6 +436,16 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
         } as TResult;
       }
       const effectiveRole = mem?.role_code ?? inv.target_role;
+      const finalEmail = (
+        mem?.email ||
+        inv.target_email ||
+        String(params.p_member_email || '')
+      )
+        .trim()
+        .toLowerCase();
+      if (mem && !mem.email && finalEmail) {
+        mem.email = finalEmail;
+      }
       const now = new Date().toISOString();
       this.devices.set(`${inv.business_id}:${String(params.p_device_id)}`, {
         business_id: inv.business_id,
@@ -406,7 +469,9 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
           member_id: inv.target_member_id,
           full_name: mem?.full_name ?? inv.target_name,
           username: mem?.username || inv.target_username,
-          email: mem?.email ?? inv.target_email,
+          email: finalEmail,
+          email_verified_at: mem?.email_verified_at ?? null,
+          email_notifications_enabled: mem?.email_notifications_enabled ?? true,
           phone: mem?.phone ?? inv.target_phone,
           job_title: mem?.job_title ?? inv.target_job_title,
           role_code: effectiveRole,
@@ -575,6 +640,112 @@ class InMemorySupabaseRpcServer implements CloudSyncTransport {
       const inv = this.invites.get(String(params.p_invite_code).toUpperCase());
       if (inv && inv.business_id === bizId) inv.is_revoked = true;
       return { ok: true } as TResult;
+    }
+
+    if (rpcName === 'tf_update_my_email_prefs') {
+      const bizId = String(params.p_business_id);
+      const caller = this.findDeviceByToken(bizId, await sha256Hex(String(params.p_session_token)));
+      if (!caller || caller.is_revoked) {
+        throw new Error('Sesi sinkronisasi tidak valid.');
+      }
+      const mem = this.members.get(`${bizId}:${caller.member_id}`);
+      if (!mem || !mem.is_active) {
+        throw new Error('Anggota nonaktif.');
+      }
+      const cleanEmail = String(params.p_email ?? '').trim().toLowerCase();
+      if (cleanEmail) {
+        const changed = mem.email !== cleanEmail;
+        mem.email = cleanEmail;
+        mem.email_verified_at = changed
+          ? (params.p_email_verified_at ? String(params.p_email_verified_at) : null)
+          : (params.p_email_verified_at ? String(params.p_email_verified_at) : mem.email_verified_at);
+      } else if (params.p_email_verified_at) {
+        mem.email_verified_at = String(params.p_email_verified_at);
+      }
+      if (params.p_email_notifications_enabled !== null && params.p_email_notifications_enabled !== undefined) {
+        mem.email_notifications_enabled = Boolean(params.p_email_notifications_enabled);
+      }
+      if (params.p_totp_enabled !== null && params.p_totp_enabled !== undefined) {
+        mem.totp_enabled = Boolean(params.p_totp_enabled);
+      }
+      // Mirror safe fields ONLY (never role_code!) to business_members sync record
+      const recKey = `${bizId}:business_members:${caller.member_id}`;
+      const existingRec = this.records.get(recKey);
+      if (existingRec) {
+        this.seq += 1;
+        const now = new Date().toISOString();
+        this.records.set(recKey, {
+          ...existingRec,
+          payload: {
+            ...existingRec.payload,
+            email: mem.email,
+            email_verified_at: mem.email_verified_at,
+            email_notifications_enabled: mem.email_notifications_enabled,
+            updated_at: now,
+            version: existingRec.version + 1,
+          },
+          version: existingRec.version + 1,
+          updated_at: now,
+          sync_seq: this.seq,
+        });
+      }
+      return {
+        ok: true,
+        member_id: caller.member_id,
+        email: mem.email,
+        email_verified_at: mem.email_verified_at,
+        email_notifications_enabled: mem.email_notifications_enabled,
+        totp_enabled: mem.totp_enabled,
+      } as TResult;
+    }
+
+    if (rpcName === 'tf_enqueue_push_reminder') {
+      const bizId = String(params.p_business_id);
+      const caller = this.findDeviceByToken(bizId, await sha256Hex(String(params.p_session_token)));
+      if (!caller || caller.is_revoked) {
+        throw new Error('Sesi sinkronisasi tidak valid.');
+      }
+      const mem = this.members.get(`${bizId}:${caller.member_id}`);
+      const effectiveRole = mem?.role_code ?? caller.role_code;
+      const sourceKey = String(params.p_source_key ?? '').trim();
+      const targetMemberId = params.p_target_member_id ? String(params.p_target_member_id) : null;
+      const isSelfTest = sourceKey.startsWith('email_test:') && targetMemberId === caller.member_id;
+      if (effectiveRole === 'viewer' && !isSelfTest) {
+        throw new Error('Peran Viewer hanya memiliki akses baca.');
+      }
+      this.queuedNotifications.push({
+        business_id: bizId,
+        source_key: sourceKey,
+        target_member_id: targetMemberId,
+        title: String(params.p_title ?? ''),
+        body: String(params.p_body ?? ''),
+        route: String(params.p_route ?? 'calendar'),
+        send_email: params.p_send_email !== false,
+        scheduled_for: String(params.p_scheduled_for ?? new Date().toISOString()),
+      });
+      return { ok: true, source_key: sourceKey } as TResult;
+    }
+
+    if (rpcName === 'tf_cancel_push_reminder') {
+      return { ok: true, source_key: String(params.p_source_key ?? '') } as TResult;
+    }
+
+    if (rpcName === 'tf_list_push_status') {
+      const bizId = String(params.p_business_id);
+      const caller = this.findDeviceByToken(bizId, await sha256Hex(String(params.p_session_token)));
+      if (!caller || caller.is_revoked) {
+        throw new Error('Sesi sinkronisasi tidak valid.');
+      }
+      const mem = this.members.get(`${bizId}:${caller.member_id}`);
+      const pending = this.queuedNotifications.filter((q) => q.business_id === bizId).length;
+      return {
+        ok: true,
+        active_subscriptions: 0,
+        pending_pushes: pending,
+        member_email: mem?.email ?? '',
+        email_verified: Boolean(mem?.email_verified_at),
+        email_notifications_enabled: mem?.email_notifications_enabled ?? true,
+      } as TResult;
     }
 
     throw new Error(`Unknown RPC: ${rpcName}`);
@@ -937,5 +1108,140 @@ describe('Online Multi-Device Team Sync via Supabase (Hybrid Offline-First + Own
     await attackerApp.storage.close();
     await legitApp.storage.close();
   });
+
+  it('syncs non-owner email verification to Owner via tf_update_my_email_prefs and queues free ($0) email notifications on task assignment, comments, and self-test', async () => {
+    const mockSupabase = new InMemorySupabaseRpcServer();
+    const SUPA_URL = 'https://taskflow-free-email.supabase.co';
+    const SUPA_KEY = 'sb_publishable_free_email_demo_key_1234567890';
+
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const ownerApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_email_owner_${generateUuid()}`),
+      syncTransport: mockSupabase,
+    });
+    const regOwner = await ownerApp.auth.registerOwnerAndBusiness({
+      fullName: 'Pak Jaya Owner',
+      username: 'jaya.owner',
+      email: 'jaya@tokojaya.id',
+      phone: '0812000',
+      password: 'Password123!',
+      businessName: 'Toko Jaya Makmur',
+      businessCategory: 'retail',
+      timezone: 'Asia/Makassar',
+    });
+    const ownerCtx = ownerApp.auth.toAuthContext(regOwner.session);
+    await ownerApp.cloudSync.saveConfig(ownerCtx, {
+      supabaseUrl: SUPA_URL,
+      supabaseKey: SUPA_KEY,
+    });
+
+    const staffMember = await ownerApp.team.addMember(ownerCtx, {
+      full_name: 'Ani Admin',
+      job_title: 'Admin Penjualan',
+      phone: '0823000',
+      email: 'ani.admin@tokojaya.id',
+      role_code: 'staff',
+      username: 'ani.admin',
+    });
+    await ownerApp.cloudSync.enableWorkspaceSync(ownerCtx);
+
+    // Invite exposes safe 1-click free mailtoUrl (NEVER contains PIN!)
+    const invite = await ownerApp.cloudSync.createTeamInvite(ownerCtx, staffMember.id, {
+      appOrigin: 'https://taskflow-umkm.vercel.app',
+    });
+    expect(invite.memberEmail).toBe('ani.admin@tokojaya.id');
+    expect(invite.mailtoUrl).toContain('mailto:ani.admin%40tokojaya.id');
+    expect(invite.mailtoUrl).not.toContain(invite.verificationPin);
+
+    // Staff previews & joins on separate device
+    if (typeof localStorage !== 'undefined') localStorage.clear();
+    const staffApp = await createAppContainer({
+      storage: new DexieStorageAdapter(`tf_email_staff_${generateUuid()}`),
+      syncTransport: mockSupabase,
+    });
+
+    const preview = await staffApp.cloudSync.previewTeamInvite(invite.inviteCode, {
+      overrideSupabaseUrl: SUPA_URL,
+      overrideSupabaseKey: SUPA_KEY,
+    });
+    expect(preview.hasEmail).toBe(true);
+    expect(preview.maskedEmail).toBe('an***n@tokojaya.id');
+
+    const joined = await staffApp.cloudSync.joinTeamWithInvite({
+      inviteInput: invite.inviteCode,
+      verificationPin: invite.verificationPin,
+      username: 'ani.admin',
+      password: 'AniPassword123!',
+      overrideSupabaseUrl: SUPA_URL,
+      overrideSupabaseKey: SUPA_KEY,
+    });
+    expect(joined.email).toBe('ani.admin@tokojaya.id');
+    const staffCtx = staffApp.auth.toAuthContext(joined.session);
+
+    // Before verification, queueing test email is safely blocked with clear guidance
+    await expect(staffApp.notifications.queueTestEmailNotification(staffCtx)).rejects.toThrow(
+      /belum diverifikasi/i,
+    );
+
+    // Staff verifies email via Supabase Auth Email OTP (identical to Owner!)
+    await staffApp.cloudSync.sendEmailVerificationOtp('ani.admin@tokojaya.id');
+    await staffApp.cloudSync.verifyEmailVerificationOtp({
+      email: 'ani.admin@tokojaya.id',
+      otpCode: '654321',
+      userId: staffCtx.userId,
+      ctx: staffCtx,
+    });
+
+    // Staff queues free ($0) test email notification successfully after verification
+    const testMail = await staffApp.notifications.queueTestEmailNotification(staffCtx);
+    expect(testMail.queued).toBe(true);
+    expect(testMail.recipientEmail).toBe('ani.admin@tokojaya.id');
+    expect(
+      mockSupabase.queuedNotifications.some(
+        (n) =>
+          n.source_key.startsWith('email_test:') &&
+          n.target_member_id === staffMember.id &&
+          n.send_email === true,
+      ),
+    ).toBe(true);
+
+    // Owner pulls -> immediately sees Staff's verified email badge on TeamPage!
+    await ownerApp.cloudSync.syncNow(ownerCtx);
+    const ownerSummaries = await ownerApp.team.getWorkloadSummaries(ownerCtx);
+    const aniSummary = ownerSummaries.find((s) => s.member.id === staffMember.id);
+    expect(aniSummary?.emailVerifiedAt).not.toBeNull();
+    expect(aniSummary?.member.role_code).toBe('staff'); // Role untouched (no privilege escalation)
+
+    // Owner assigns a task & leaves a message comment -> both queue free email notifications for Ani!
+    const assignedTask = await ownerApp.tasks.createTask(ownerCtx, {
+      title: 'Kirim invoice pelanggan VIP',
+      priority: 'high',
+      status: 'todo',
+      assignee_member_id: staffMember.id,
+    });
+    await ownerApp.tasks.addComment(ownerCtx, assignedTask.id, 'Tolong kirim sebelum jam 15.00 WITA.');
+
+    expect(
+      mockSupabase.queuedNotifications.some(
+        (n) =>
+          n.source_key.startsWith(`task_assign:${assignedTask.id}:`) &&
+          n.target_member_id === staffMember.id &&
+          n.send_email === true,
+      ),
+    ).toBe(true);
+    expect(
+      mockSupabase.queuedNotifications.some(
+        (n) =>
+          n.source_key.startsWith('task_comment:') &&
+          n.target_member_id === staffMember.id &&
+          n.body.includes('Tolong kirim sebelum jam 15.00 WITA.') &&
+          n.send_email === true,
+      ),
+    ).toBe(true);
+
+    await ownerApp.storage.close();
+    await staffApp.storage.close();
+  });
 });
+
 

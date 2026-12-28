@@ -161,12 +161,14 @@ export interface CreatedTeamInvite {
   verificationPinFormatted: string; // e.g. "482 916"
   inviteToken: string; // TFJOIN:... (kompatibilitas & mode BYO)
   joinUrl: string;
+  mailtoUrl: string; // Tautan email gratis 1-klik (mailto:, TANPA PIN)
   whatsappMessage: string; // Pesan WA aman (Kode + Link, PIN kirim terpisah)
   whatsappMessageWithPin: string; // Pesan WA lengkap (Kode + PIN + Link)
   expiresAt: string;
   expiresHours: number;
   memberId: string;
   memberName: string;
+  memberEmail: string;
   role: RoleCode;
 }
 
@@ -176,6 +178,8 @@ export interface TeamInvitePreview {
   memberName: string;
   username: string;
   role: RoleCode;
+  hasEmail: boolean;
+  maskedEmail: string;
   requiresPin: boolean;
   expiresAt: string;
   remainingAttempts: number;
@@ -658,6 +662,7 @@ export class CloudSyncService {
     // Short clean URL when Vercel env is configured; BYO mode embeds public endpoint token (never PIN!)
     const joinQueryParam = cfg.source === 'custom_settings' ? inviteToken : finalCode;
     const joinUrl = origin ? `${origin}/?join=${encodeURIComponent(joinQueryParam)}` : '';
+    const memberEmail = (member.email || userRecord?.email || '').trim().toLowerCase();
 
     const whatsappMessage =
       `Halo ${member.full_name},\n\n` +
@@ -667,7 +672,9 @@ export class CloudSyncService {
       `\nLangkah masuk:\n` +
       `1. Buka tautan di atas (atau buka TaskFlow → tab *Gabung Tim*).\n` +
       `2. Masukkan Kode Undangan *${finalCode}* dan *PIN Verifikasi 6 angka* (dikirim terpisah oleh Owner demi keamanan).\n` +
-      `3. Username disarankan: *${userRecord?.username || '-'}*.\n\n` +
+      `3. Username disarankan: *${userRecord?.username || '-'}*` +
+      (memberEmail ? ` • Email terdaftar: *${memberEmail}*` : '') +
+      `.\n\n` +
       `Kode berlaku ${expiresHours} jam (sekali pakai, otomatis terkunci jika salah PIN 5x).`;
 
     const whatsappMessageWithPin =
@@ -676,8 +683,16 @@ export class CloudSyncService {
       `Kode Undangan: *${finalCode}*\n` +
       `PIN Verifikasi: *${verificationPinFormatted}*\n` +
       (joinUrl ? `Tautan Gabung: ${joinUrl}\n` : '') +
-      `Username disarankan: *${userRecord?.username || '-'}*\n\n` +
-      `Buka tab *Gabung Tim*, masukkan Kode & PIN Verifikasi di atas, lalu buat password lokal perangkat Anda. Berlaku ${expiresHours} jam (sekali pakai).`;
+      `Username disarankan: *${userRecord?.username || '-'}*` +
+      (memberEmail ? ` • Email: *${memberEmail}*` : '') +
+      `\n\nBuka tab *Gabung Tim*, masukkan Kode & PIN Verifikasi di atas, buat password lokal, lalu verifikasi email Anda seperti Owner. Berlaku ${expiresHours} jam (sekali pakai).`;
+
+    // Safe 1-click free email draft (mailto:) — PIN is NEVER embedded in mailto URL!
+    const emailSubject = `Undangan Tim ${tokenPayload.business_name} — TaskFlow UMKM`;
+    const emailBody = whatsappMessage.replace(/\*/g, '');
+    const mailtoUrl = memberEmail
+      ? `mailto:${encodeURIComponent(memberEmail)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`
+      : '';
 
     return {
       inviteCode: finalCode,
@@ -685,12 +700,14 @@ export class CloudSyncService {
       verificationPinFormatted,
       inviteToken,
       joinUrl,
+      mailtoUrl,
       whatsappMessage,
       whatsappMessageWithPin,
       expiresAt: res.expires_at,
       expiresHours,
       memberId: member.id,
       memberName: member.full_name,
+      memberEmail,
       role: member.role_code,
     };
   }
@@ -734,6 +751,8 @@ export class CloudSyncService {
       target_name?: string;
       target_username?: string;
       target_role?: RoleCode;
+      has_email?: boolean;
+      target_email_masked?: string;
       requires_pin?: boolean;
       expires_at?: string;
       remaining_attempts?: number;
@@ -753,6 +772,8 @@ export class CloudSyncService {
       memberName: res.target_name || decoded?.member_name || '',
       username: res.target_username || decoded?.username || '',
       role: res.target_role || decoded?.role || 'staff',
+      hasEmail: Boolean(res.has_email),
+      maskedEmail: res.target_email_masked || '',
       requiresPin: res.requires_pin ?? true,
       expiresAt: res.expires_at || decoded?.expires_at || '',
       remainingAttempts: Number(res.remaining_attempts ?? 5),
@@ -769,6 +790,7 @@ export class CloudSyncService {
     verificationPin?: string;
     username: string;
     password: string;
+    email?: string;
     fullName?: string;
     overrideSupabaseUrl?: string;
     overrideSupabaseKey?: string;
@@ -776,6 +798,7 @@ export class CloudSyncService {
     session: ActiveSession;
     businessName: string;
     role: RoleCode;
+    email: string;
     pulledCount: number;
   }> {
     const rawInvite = input.inviteInput.trim();
@@ -788,6 +811,10 @@ export class CloudSyncService {
     }
     if (!input.password || input.password.length < 6) {
       throw new ValidationError('Password lokal minimal 6 karakter.');
+    }
+    const cleanInputEmail = (input.email ?? '').trim().toLowerCase();
+    if (cleanInputEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanInputEmail)) {
+      throw new ValidationError('Format email anggota tidak valid.');
     }
 
     const decoded = decodeTeamInviteToken(rawInvite);
@@ -836,6 +863,8 @@ export class CloudSyncService {
         full_name: string;
         username: string;
         email: string;
+        email_verified_at?: string | null;
+        email_notifications_enabled?: boolean;
         phone: string;
         job_title: string;
         role_code: RoleCode;
@@ -847,6 +876,7 @@ export class CloudSyncService {
       p_platform: identity.platform,
       p_new_session_token: newSessionToken,
       p_verification_pin: cleanPin || null,
+      p_member_email: cleanInputEmail || null,
     });
 
     if (!redeemed?.ok || !redeemed.workspace || !redeemed.member) {
@@ -862,6 +892,9 @@ export class CloudSyncService {
 
     const ws = redeemed.workspace;
     const mem = redeemed.member;
+    const finalEmail = (mem.email || cleanInputEmail || '').trim().toLowerCase();
+    const finalEmailVerifiedAt = mem.email_verified_at ?? null;
+    const finalEmailNotif = mem.email_notifications_enabled ?? true;
     const displayName = input.fullName?.trim() || mem.full_name || cleanUsername;
     const { hashHex, saltHex } = await hashSecret(input.password);
     const now = nowIso();
@@ -874,7 +907,8 @@ export class CloudSyncService {
           ...existingUser,
           username: cleanUsername,
           full_name: displayName,
-          email: mem.email || existingUser.email,
+          email: finalEmail || existingUser.email,
+          email_verified_at: finalEmailVerifiedAt ?? existingUser.email_verified_at ?? null,
           phone: mem.phone || existingUser.phone,
           password_hash: hashHex,
           password_salt: saltHex,
@@ -888,8 +922,8 @@ export class CloudSyncService {
         await this.userRepo.create({
           id: mem.user_id,
           username: cleanUsername,
-          email: (mem.email || '').trim().toLowerCase(),
-          email_verified_at: null,
+          email: finalEmail,
+          email_verified_at: finalEmailVerifiedAt,
           full_name: displayName,
           phone: mem.phone || '',
           password_hash: hashHex,
@@ -932,6 +966,9 @@ export class CloudSyncService {
           ...existingMember,
           user_id: mem.user_id,
           full_name: displayName,
+          email: finalEmail || existingMember.email,
+          email_verified_at: finalEmailVerifiedAt ?? existingMember.email_verified_at ?? null,
+          email_notifications_enabled: finalEmailNotif,
           role_code: mem.role_code,
           is_active: true,
           deleted_at: null,
@@ -944,7 +981,9 @@ export class CloudSyncService {
           user_id: mem.user_id,
           role_code: mem.role_code,
           full_name: displayName,
-          email: mem.email || '',
+          email: finalEmail,
+          email_verified_at: finalEmailVerifiedAt,
+          email_notifications_enabled: finalEmailNotif,
           phone: mem.phone || '',
           job_title: mem.job_title || 'Anggota Tim',
           is_active: true,
@@ -989,6 +1028,7 @@ export class CloudSyncService {
       session: { ...session, role: syncRes.serverRole },
       businessName: ws.business_name,
       role: syncRes.serverRole,
+      email: finalEmail,
       pulledCount: syncRes.pulledCount,
     };
   }
@@ -1353,11 +1393,13 @@ export class CloudSyncService {
 
   /**
    * Verifies a 6-digit / 8-digit Email OTP code via Supabase Auth and optionally marks local user email verified.
+   * When `ctx` is supplied, also mirrors verified status to Supabase `taskflow_sync_members` (for both Owner & non-Owner).
    */
   public async verifyEmailVerificationOtp(params: {
     email: string;
     otpCode: string;
     userId?: string;
+    ctx?: AuthContext;
     overrideSupabaseUrl?: string;
     overrideSupabaseKey?: string;
   }): Promise<{ verifiedEmail: string }> {
@@ -1366,8 +1408,16 @@ export class CloudSyncService {
     }
     const endpoint = await this.resolveEndpointForEmailAuth(params);
     const res = await this.transport.verifyEmailOtp(endpoint, params.email, params.otpCode);
+    let verifiedAt: string | null = null;
     if (params.userId) {
-      await this.auth.markEmailVerified(params.userId, res.email);
+      const updated = await this.auth.markEmailVerified(params.userId, res.email);
+      verifiedAt = updated.emailVerifiedAt;
+    }
+    if (params.ctx) {
+      await this.syncMyEmailPreferences(params.ctx, {
+        email: res.email,
+        emailVerifiedAt: verifiedAt ?? nowIso(),
+      }).catch(() => {});
     }
     return { verifiedEmail: res.email };
   }
@@ -1378,6 +1428,7 @@ export class CloudSyncService {
   public async verifyEmailMagicLinkToken(params: {
     accessToken: string;
     userId?: string;
+    ctx?: AuthContext;
     overrideSupabaseUrl?: string;
     overrideSupabaseKey?: string;
   }): Promise<{ verifiedEmail: string }> {
@@ -1386,10 +1437,56 @@ export class CloudSyncService {
     }
     const endpoint = await this.resolveEndpointForEmailAuth(params);
     const res = await this.transport.verifyAccessTokenEmail(endpoint, params.accessToken);
+    let verifiedAt: string | null = null;
     if (params.userId) {
-      await this.auth.markEmailVerified(params.userId, res.email);
+      const updated = await this.auth.markEmailVerified(params.userId, res.email);
+      verifiedAt = updated.emailVerifiedAt;
+    }
+    if (params.ctx) {
+      await this.syncMyEmailPreferences(params.ctx, {
+        email: res.email,
+        emailVerifiedAt: verifiedAt ?? nowIso(),
+      }).catch(() => {});
     }
     return { verifiedEmail: res.email };
+  }
+
+  /**
+   * Mirrors ONLY the signed-in member's own email, verification timestamp, email notification preference,
+   * and TOTP 2FA flag to Supabase via `tf_update_my_email_prefs` (strictly self-scoped for ALL roles including Staff & Viewer).
+   */
+  public async syncMyEmailPreferences(
+    ctx: AuthContext,
+    prefs: {
+      email?: string;
+      emailVerifiedAt?: string | null;
+      emailNotificationsEnabled?: boolean;
+      totpEnabled?: boolean;
+    },
+  ): Promise<boolean> {
+    const binding = await this.getWorkspaceBinding(ctx.businessId);
+    if (!binding || binding.isRevoked) return false;
+    const cfg = await this.getConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseKey) return false;
+    try {
+      await this.transport.callRpc<{ ok: boolean }>(
+        { supabaseUrl: cfg.supabaseUrl, supabaseKey: cfg.supabaseKey },
+        'tf_update_my_email_prefs',
+        {
+          p_business_id: ctx.businessId,
+          p_session_token: binding.sessionToken,
+          p_email: prefs.email ?? null,
+          p_email_verified_at: prefs.emailVerifiedAt ?? null,
+          p_email_notifications_enabled:
+            prefs.emailNotificationsEnabled === undefined ? null : prefs.emailNotificationsEnabled,
+          p_totp_enabled: prefs.totpEnabled === undefined ? null : prefs.totpEnabled,
+        },
+      );
+      return true;
+    } catch {
+      // Offline or older schema — local email & preferences stay persisted safely
+      return false;
+    }
   }
 
   /**
@@ -1477,7 +1574,8 @@ export class CloudSyncService {
   }
 
   /**
-   * Enqueues a server-side Web Push reminder on Supabase (best-effort; never blocks offline-first operation).
+   * Enqueues a server-side Web Push + Free Email ($0) reminder on Supabase
+   * (best-effort; never blocks offline-first operation).
    */
   public async enqueuePushReminder(
     ctx: AuthContext,
@@ -1489,6 +1587,7 @@ export class CloudSyncService {
       route?: string;
       entityId?: string | null;
       scheduledFor: string;
+      sendEmail?: boolean;
     },
   ): Promise<boolean> {
     const binding = await this.getWorkspaceBinding(ctx.businessId);
@@ -1509,6 +1608,7 @@ export class CloudSyncService {
           p_route: input.route ?? 'calendar',
           p_entity_id: input.entityId ?? null,
           p_scheduled_for: input.scheduledFor,
+          p_send_email: input.sendEmail ?? true,
         },
       );
       return true;

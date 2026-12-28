@@ -5,8 +5,10 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Mail,
   RefreshCw,
   Send,
+  ShieldCheck,
   Smartphone,
 } from 'lucide-react';
 import * as React from 'react';
@@ -23,11 +25,13 @@ import {
   Input,
   Label,
   Select,
+  Switch,
 } from '@/presentation/components/ui/primitives';
 import { useAppStore } from '@/presentation/store/app-store';
 
 interface NotificationSettingsTabProps {
   onOpenSyncTab: () => void;
+  onOpenSecurityTab: () => void;
 }
 
 const LEAD_TIME_OPTIONS = [
@@ -42,6 +46,7 @@ const LEAD_TIME_OPTIONS = [
 
 export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = ({
   onOpenSyncTab,
+  onOpenSecurityTab,
 }) => {
   const container = useAppStore((s) => s.container);
   const session = useAppStore((s) => s.session);
@@ -152,7 +157,7 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
       await loadStatus();
       setFeedback({
         type: 'success',
-        message: `Sinkronisasi selesai: ${summary.remindersScheduled} pengingat kalender & ${summary.tasksScheduled} tenggat tugas dijadwalkan (${summary.remotePushesQueued} masuk antrean Web Push).`,
+        message: `Sinkronisasi selesai: ${summary.remindersScheduled} pengingat kalender & ${summary.tasksScheduled} tenggat tugas dijadwalkan (${summary.remotePushesQueued} masuk antrean Web Push & Email).`,
       });
       notify({
         type: 'success',
@@ -191,6 +196,75 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
         type: 'error',
         message: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan pengingat.',
       });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleEmailNotif = async (enabled: boolean) => {
+    const ctx = getAuthContext();
+    if (!container || !ctx) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const sec = await container.auth.setEmailNotificationsEnabled(
+        ctx.userId,
+        ctx.businessId,
+        enabled,
+      );
+      await container.cloudSync
+        .syncMyEmailPreferences(ctx, {
+          email: sec.email || undefined,
+          emailVerifiedAt: sec.emailVerifiedAt,
+          emailNotificationsEnabled: enabled,
+        })
+        .catch(() => {});
+      await loadStatus();
+      setFeedback({
+        type: 'success',
+        message: enabled
+          ? `Notifikasi pesan & tugas via email diaktifkan untuk ${sec.email || 'akun Anda'}.`
+          : 'Notifikasi pesan & tugas via email untuk akun Anda dimatikan.',
+      });
+      notify({
+        type: 'success',
+        title: enabled ? 'Notifikasi email diaktifkan' : 'Notifikasi email dimatikan',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan preferensi notifikasi email.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQueueTestEmail = async () => {
+    const ctx = getAuthContext();
+    if (!container || !ctx) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await container.notifications.queueTestEmailNotification(ctx);
+      await loadStatus();
+      setFeedback({
+        type: res.queued ? 'success' : 'info',
+        message: res.queued
+          ? `Email uji coba untuk ${res.recipientEmail} masuk antrean gratis ($0) di Supabase! Pesan akan dikirim oleh Edge Function pada siklus cron berikutnya (~1 menit).`
+          : 'Antrean tidak dapat dihubungi saat ini (periksa koneksi internet atau deployment SQL Supabase terbaru).',
+      });
+      if (res.queued) {
+        notify({
+          type: 'success',
+          title: 'Email uji coba masuk antrean gratis!',
+          description: res.recipientEmail,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengantrekan email uji coba.';
+      setFeedback({ type: 'error', message: msg });
+      notify({ type: 'error', title: 'Belum dapat mengirim email uji coba', description: msg });
     } finally {
       setBusy(false);
     }
@@ -300,7 +374,7 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
               <CardDescription>
                 {status.platform === 'android'
                   ? 'Mode Android APK: menggunakan AlarmManager OS (@capacitor/local-notifications + allowWhileIdle) sehingga tetap berbunyi 100% offline walau aplikasi ditutup.'
-                  : 'Mode Web PWA: notifikasi lokal berjalan otomatis saat tab aktif/di-minimize (100% offline), dan mendukung Web Push VAPID (Supabase) saat browser ditutup penuh.'}
+                  : 'Mode Web PWA: notifikasi lokal berjalan otomatis saat tab aktif/di-minimize (100% offline), dan mendukung Web Push VAPID + Email Gratis ($0) saat browser ditutup penuh.'}
               </CardDescription>
             </div>
             <Badge variant={permBadgeVariant} data-testid="badge-notif-permission">
@@ -388,14 +462,125 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
         </CardContent>
       </Card>
 
-      {/* 2. Automatic Task Deadline Reminder Timing */}
+      {/* 2. Free ($0) Email Notifications for Owner & Non-Owner Team Members */}
+      <Card data-testid="card-free-email-notifications">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-sm flex items-center gap-2">
+                <Mail className="h-4 w-4 text-[#20A88A]" /> Notifikasi Pesan &amp; Tugas Lewat Email (Gratis Rp 0)
+              </CardTitle>
+              <CardDescription>
+                Terima pengingat tenggat tugas, penugasan baru, dan pesan komentar langsung ke email akun Anda — 100% gratis tanpa biaya langganan tambahan (Google Apps Script Gmail / Brevo Free / Resend Free).
+              </CardDescription>
+            </div>
+            <Badge
+              variant={
+                !status.userEmail
+                  ? 'destructive'
+                  : status.emailVerified && status.emailNotificationsEnabled
+                    ? 'teal'
+                    : 'amber'
+              }
+              data-testid="badge-email-notif-status"
+            >
+              {!status.userEmail
+                ? 'Email Belum Diisi'
+                : !status.emailVerified
+                  ? 'Perlu Verifikasi Email'
+                  : status.emailNotificationsEnabled
+                    ? 'Email Aktif & Terverifikasi'
+                    : 'Notif Email Dimatikan'}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
+            <div className="space-y-0.5">
+              <p className="font-bold text-foreground">
+                Email Akun Anda:{' '}
+                <span className="font-mono" data-testid="notif-user-email">
+                  {status.userEmail || '(Belum diatur)'}
+                </span>
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                {status.emailVerified
+                  ? 'Terverifikasi — siap menerima notifikasi penugasan, komentar, dan pengingat tenggat.'
+                  : 'Demi keamanan & mencegah spam, notifikasi email otomatis hanya dikirim setelah email diverifikasi seperti Owner.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="text-muted-foreground font-semibold">Terima Email</span>
+              <Switch
+                checked={status.emailNotificationsEnabled}
+                ariaLabel="Aktifkan notifikasi pesan lewat email"
+                onCheckedChange={(checked) => void handleToggleEmailNotif(checked)}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {(!status.userEmail || !status.emailVerified) && (
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
+                data-testid="btn-goto-verify-email"
+                onClick={onOpenSecurityTab}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {status.userEmail ? 'Verifikasi Email Sekarang' : 'Tambahkan & Verifikasi Email'}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="btn-test-email-notif"
+              disabled={busy || !status.userEmail || !status.emailVerified || !status.cloudWorkspaceBound}
+              onClick={() => void handleQueueTestEmail()}
+            >
+              <Mail className="h-3.5 w-3.5" /> Antrekan Email Uji Coba (Gratis)
+            </Button>
+            {!status.cloudWorkspaceBound && (
+              <Button type="button" variant="outline" size="sm" onClick={onOpenSyncTab}>
+                Hubungkan Supabase Gratis ($0)
+              </Button>
+            )}
+          </div>
+
+          <details className="rounded-lg border border-border bg-muted/20 p-3 text-[11px]">
+            <summary className="cursor-pointer font-semibold text-foreground select-none">
+              Cara Aktifkan Pengiriman Email 100% Gratis ($0 — Tanpa Kartu Kredit)
+            </summary>
+            <div className="mt-2 space-y-1.5 text-muted-foreground leading-relaxed">
+              <p>
+                <strong>Opsi 1 (Termudah &amp; $0 Pakai Gmail Pribadi — Tanpa Beli Domain):</strong> Tempel skrip{' '}
+                <code>docs/gas-email-relay.gs</code> ke <strong>Google Apps Script</strong> (<code>script.google.com</code>), Deploy sebagai Web App, lalu pasang secret{' '}
+                <code>EMAIL_PROVIDER=apps_script</code>, <code>APPS_SCRIPT_WEBHOOK_URL</code>, dan{' '}
+                <code>APPS_SCRIPT_SECRET</code> di Supabase Edge Function (~100 email/hari gratis).
+              </p>
+              <p>
+                <strong>Opsi 2 (Brevo Free — $0, 300 email/hari tanpa kartu kredit):</strong> Pasang{' '}
+                <code>EMAIL_PROVIDER=brevo</code>, <code>BREVO_API_KEY</code>, dan <code>EMAIL_FROM</code>.
+              </p>
+              <p>
+                <strong>Opsi 3 (Resend Free — $0, 3.000 email/bulan tanpa kartu kredit):</strong> Pasang{' '}
+                <code>EMAIL_PROVIDER=resend</code>, <code>RESEND_API_KEY</code>, dan <code>EMAIL_FROM</code>.
+              </p>
+            </div>
+          </details>
+        </CardContent>
+      </Card>
+
+      {/* 3. Automatic Task Deadline Reminder Timing */}
       <Card>
         <CardHeader>
           <CardTitle className="text-sm flex items-center gap-2">
             <Clock className="h-4 w-4 text-[#20A88A]" /> Pengingat Otomatis Tenggat Tugas
           </CardTitle>
           <CardDescription>
-            Setiap tugas baru yang memiliki tenggat waktu otomatis dijadwalkan ke alarm notifikasi latar belakang, dan otomatis dibatalkan saat tugas selesai atau dihapus.
+            Setiap tugas baru yang memiliki tenggat waktu otomatis dijadwalkan ke alarm notifikasi latar belakang &amp; email, dan otomatis dibatalkan saat tugas selesai atau dihapus.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-end gap-3 text-xs">
@@ -430,7 +615,7 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
         </CardContent>
       </Card>
 
-      {/* 3. Closed-Browser Web Push (VAPID + Supabase Edge Function) */}
+      {/* 4. Closed-Browser Web Push (VAPID + Supabase Edge Function) */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -475,7 +660,7 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
                     <strong>{status.remoteActiveSubscriptions}</strong>
                   </span>
                   <span>
-                    Antrean Pengingat Push Mendatang:{' '}
+                    Antrean Pengingat Push &amp; Email Mendatang:{' '}
                     <strong>{status.remotePendingPushes}</strong>
                   </span>
                 </div>
@@ -532,3 +717,4 @@ export const NotificationSettingsTab: React.FC<NotificationSettingsTabProps> = (
     </div>
   );
 };
+

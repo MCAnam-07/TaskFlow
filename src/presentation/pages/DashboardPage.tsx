@@ -6,8 +6,10 @@ import {
   FolderKanban,
   Package,
   Plus,
+  RotateCcw,
   ShieldAlert,
   ShoppingBag,
+  SlidersHorizontal,
   TrendingUp,
   Wallet,
   Zap,
@@ -51,6 +53,7 @@ import { useAppStore } from '@/presentation/store/app-store';
 export const DashboardPage: React.FC = () => {
   const container = useAppStore((s) => s.container);
   const session = useAppStore((s) => s.session);
+  const theme = useAppStore((s) => s.theme);
   const getAuthContext = useAppStore((s) => s.getAuthContext);
   const setRoute = useAppStore((s) => s.setRoute);
   const openSettingsTab = useAppStore((s) => s.openSettingsTab);
@@ -97,9 +100,27 @@ export const DashboardPage: React.FC = () => {
   }, [loadData, dataRevision]);
 
   const tz = activeBusiness?.timezone ?? 'Asia/Makassar';
+  const hasActiveFilter = period !== 'all' || projectId !== 'all' || memberId !== 'all';
+
+  const isDark = theme === 'dark';
+  const chartGridColor = isDark ? 'rgba(159, 181, 202, 0.14)' : 'rgba(82, 103, 125, 0.16)';
+  const chartTickColor = isDark ? '#9FB5CA' : '#52677D';
+  const chartBarPrimary = isDark ? '#2DD4BF' : '#16324F';
+  const chartBarIncome = isDark ? '#20A88A' : '#137C66';
+  const chartCursorFill = isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(16, 45, 70, 0.04)';
+  const tooltipStyle: React.CSSProperties = {
+    backgroundColor: isDark ? '#132940' : '#FFFFFF',
+    border: `1px solid ${isDark ? '#1E3A56' : '#DCE4EC'}`,
+    borderRadius: '10px',
+    color: isDark ? '#F1F5F9' : '#102D46',
+    fontSize: '12px',
+    boxShadow: isDark
+      ? '0 10px 28px -6px rgba(0, 0, 0, 0.5)'
+      : '0 8px 24px -6px rgba(16, 45, 70, 0.16)',
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Dashboard Operasional"
         subtitle="Pantau tugas, proyek, otomatisasi, stok, penjualan, dan arus kas usaha secara langsung dari database lokal."
@@ -123,17 +144,17 @@ export const DashboardPage: React.FC = () => {
         !dismissedSecBanner && (
           <div
             data-testid="dashboard-security-banner"
-            className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-950/30 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+            className="rounded-xl border border-amber-300/90 bg-amber-50/90 dark:border-amber-700/60 dark:bg-amber-950/35 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
               <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-amber-900 dark:text-amber-200">
+              <div className="min-w-0">
+                <p className="font-bold text-amber-950 dark:text-amber-200 leading-snug">
                   {!securityStatus.email
                     ? 'Lengkapi Email Pemilik & 2FAS Auth (Authenticator)'
                     : 'Rekomendasi Keamanan: Aktifkan 2FAS Auth (Authenticator TOTP)'}
                 </p>
-                <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                <p className="text-[11px] text-amber-900/85 dark:text-amber-300/90 mt-0.5 leading-relaxed">
                   {!securityStatus.email
                     ? 'Usaha ini dibuat sebelum kewajiban email. Tambahkan email & 2FAS Auth agar password dapat dipulihkan sewaktu-waktu.'
                     : 'Hubungkan 2FAS Auth (bebas ekosistem Google) atau aplikasi TOTP lainnya agar akun usaha lebih aman dan bisa pulih 100% offline.'}
@@ -159,51 +180,66 @@ export const DashboardPage: React.FC = () => {
           </div>
         )}
 
-      {/* Filter Bar */}
-      <Card>
-        <CardContent className="p-3.5 flex flex-wrap items-center gap-3">
-          <div className="w-40">
-            <Select
-              aria-label="Filter periode"
-              value={period}
-              onChange={(e) => setPeriod(e.target.value as DashboardPeriodPreset)}
-            >
-              <option value="all">Semua Periode</option>
-              <option value="today">Hari Ini</option>
-              <option value="week">7 Hari Terakhir</option>
-              <option value="month">Bulan Ini</option>
-            </Select>
-          </div>
-          <div className="w-48">
-            <Select
-              aria-label="Filter proyek"
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-            >
-              <option value="all">Semua Proyek</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="w-48">
-            <Select
-              aria-label="Filter anggota"
-              value={memberId}
-              onChange={(e) => setMemberId(e.target.value)}
-            >
-              <option value="all">Semua Anggota</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.full_name}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
+      {/* Compact Inline Filter Bar */}
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground mr-0.5">
+          <SlidersHorizontal className="h-3.5 w-3.5" /> Filter:
+        </span>
+        <div className="sm:w-40">
+          <Select
+            aria-label="Filter periode"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value as DashboardPeriodPreset)}
+          >
+            <option value="all">Semua Periode</option>
+            <option value="today">Hari Ini</option>
+            <option value="week">7 Hari Terakhir</option>
+            <option value="month">Bulan Ini</option>
+          </Select>
+        </div>
+        <div className="sm:w-48">
+          <Select
+            aria-label="Filter proyek"
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+          >
+            <option value="all">Semua Proyek</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div className="col-span-2 sm:w-48">
+          <Select
+            aria-label="Filter anggota"
+            value={memberId}
+            onChange={(e) => setMemberId(e.target.value)}
+          >
+            <option value="all">Semua Anggota</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.full_name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {hasActiveFilter && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="col-span-2 sm:col-span-1 justify-self-start"
+            onClick={() => {
+              setPeriod('all');
+              setProjectId('all');
+              setMemberId('all');
+            }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Reset
+          </Button>
+        )}
+      </div>
 
       {error && <ErrorBanner message={error} onRetry={() => void loadData()} />}
 
@@ -217,7 +253,7 @@ export const DashboardPage: React.FC = () => {
               label="Total Tugas Aktif"
               value={snapshot.kpis.totalTasks}
               sublabel={`${snapshot.kpis.pendingTasks} masih berjalan`}
-              icon={<Clock className="h-5 w-5" />}
+              icon={<Clock className="h-4 w-4" />}
               tone="navy"
             />
             <StatCard
@@ -228,21 +264,21 @@ export const DashboardPage: React.FC = () => {
                   ? `${Math.round((snapshot.kpis.completedTasks / snapshot.kpis.totalTasks) * 100)}% rasio selesai`
                   : 'Belum ada tugas'
               }
-              icon={<CheckCircle2 className="h-5 w-5" />}
+              icon={<CheckCircle2 className="h-4 w-4" />}
               tone="teal"
             />
             <StatCard
               label="Tugas Terlambat"
               value={snapshot.kpis.overdueTasks}
               sublabel={snapshot.kpis.overdueTasks > 0 ? 'Perlu tindakan segera' : 'Semua tepat waktu'}
-              icon={<AlertTriangle className="h-5 w-5" />}
+              icon={<AlertTriangle className="h-4 w-4" />}
               tone={snapshot.kpis.overdueTasks > 0 ? 'danger' : 'teal'}
             />
             <StatCard
               label="Proyek Aktif"
               value={snapshot.kpis.activeProjects}
               sublabel={`Rata-rata progres ${snapshot.kpis.avgProjectProgress}%`}
-              icon={<FolderKanban className="h-5 w-5" />}
+              icon={<FolderKanban className="h-4 w-4" />}
               tone="amber"
             />
           </div>
@@ -253,7 +289,7 @@ export const DashboardPage: React.FC = () => {
               label="Ringkasan Penjualan"
               value={formatRupiah(snapshot.kpis.totalSalesIdr)}
               sublabel={`${snapshot.kpis.salesCount} pesanan tercatat`}
-              icon={<ShoppingBag className="h-5 w-5" />}
+              icon={<ShoppingBag className="h-4 w-4" />}
               tone="teal"
             />
             <StatCard
@@ -264,14 +300,14 @@ export const DashboardPage: React.FC = () => {
                   ? `${snapshot.kpis.lowStockCount} produk di bawah stok minimum`
                   : 'Seluruh stok dalam batas aman'
               }
-              icon={<Package className="h-5 w-5" />}
+              icon={<Package className="h-4 w-4" />}
               tone={snapshot.kpis.lowStockCount > 0 ? 'amber' : 'navy'}
             />
             <StatCard
               label="Saldo Kas & Arus Bersih"
               value={formatRupiah(snapshot.kpis.totalCashBalanceIdr)}
               sublabel={`Masuk ${formatRupiah(snapshot.kpis.totalIncomeIdr)} • Keluar ${formatRupiah(snapshot.kpis.totalExpenseIdr)}`}
-              icon={<Wallet className="h-5 w-5" />}
+              icon={<Wallet className="h-4 w-4" />}
               tone="navy"
             />
           </div>
@@ -286,12 +322,22 @@ export const DashboardPage: React.FC = () => {
               <CardContent>
                 <div className="h-60 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={snapshot.tasksByStatus}>
-                      <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Jumlah Tugas" fill="#16324F" radius={[6, 6, 0, 0]} />
+                    <BarChart data={snapshot.tasksByStatus} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                      <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={chartGridColor} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 11, fill: chartTickColor }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        allowDecimals={false}
+                        tick={{ fontSize: 11, fill: chartTickColor }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip contentStyle={tooltipStyle} cursor={{ fill: chartCursorFill }} />
+                      <Bar dataKey="count" name="Jumlah Tugas" fill={chartBarPrimary} radius={[6, 6, 0, 0]} maxBarSize={56} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -301,13 +347,14 @@ export const DashboardPage: React.FC = () => {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-[#20A88A]" /> Arus Kas Sederhana
+                  <TrendingUp className="h-4 w-4 text-[#137C66] dark:text-[#20A88A]" /> Arus Kas Sederhana
                 </CardTitle>
                 <CardDescription>Perbandingan pemasukan dan pengeluaran operasional</CardDescription>
               </CardHeader>
               <CardContent>
                 {snapshot.cashflowTrend.length === 0 ? (
                   <EmptyState
+                    variant="inline"
                     icon={<Wallet className="h-5 w-5" />}
                     title="Belum ada transaksi keuangan"
                     description="Catat pemasukan atau pengeluaran di modul Keuangan untuk melihat grafik arus kas."
@@ -320,13 +367,26 @@ export const DashboardPage: React.FC = () => {
                 ) : (
                   <div className="h-60 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={snapshot.cashflowTrend}>
-                        <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} />
-                        <Tooltip formatter={(val) => formatRupiah(Number(val))} />
-                        <Bar dataKey="pemasukan" name="Pemasukan" fill="#20A88A" radius={[6, 6, 0, 0]} />
-                        <Bar dataKey="pengeluaran" name="Pengeluaran" fill="#F4B942" radius={[6, 6, 0, 0]} />
+                      <BarChart data={snapshot.cashflowTrend} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                        <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={chartGridColor} />
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fontSize: 11, fill: chartTickColor }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: chartTickColor }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip
+                          contentStyle={tooltipStyle}
+                          cursor={{ fill: chartCursorFill }}
+                          formatter={(val) => formatRupiah(Number(val))}
+                        />
+                        <Bar dataKey="pemasukan" name="Pemasukan" fill={chartBarIncome} radius={[6, 6, 0, 0]} maxBarSize={36} />
+                        <Bar dataKey="pengeluaran" name="Pengeluaran" fill="#F4B942" radius={[6, 6, 0, 0]} maxBarSize={36} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -341,28 +401,30 @@ export const DashboardPage: React.FC = () => {
             <Card>
               <CardHeader>
                 <CardTitle>Peringatan Operasional</CardTitle>
-                <CardDescription>Stok minimum & tugas melewati tenggat</CardDescription>
+                <CardDescription>Stok minimum &amp; tugas melewati tenggat</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-2.5">
+              <CardContent>
                 {snapshot.alerts.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">
+                  <p className="text-xs text-muted-foreground py-6 text-center">
                     Tidak ada peringatan aktif. Operasional berjalan lancar.
                   </p>
                 ) : (
-                  snapshot.alerts.slice(0, 6).map((a) => (
-                    <div
-                      key={a.id}
-                      className="rounded-lg border border-border p-3 flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-foreground truncate">{a.title}</p>
-                        <p className="text-[11px] text-muted-foreground">{a.detail}</p>
+                  <div className="divide-y divide-border">
+                    {snapshot.alerts.slice(0, 6).map((a) => (
+                      <div
+                        key={a.id}
+                        className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-foreground truncate">{a.title}</p>
+                          <p className="text-[11px] text-muted-foreground mt-0.5">{a.detail}</p>
+                        </div>
+                        <Badge variant={a.severity === 'critical' ? 'destructive' : 'amber'}>
+                          {a.severity === 'critical' ? 'Kritis' : 'Peringatan'}
+                        </Badge>
                       </div>
-                      <Badge variant={a.severity === 'critical' ? 'destructive' : 'amber'}>
-                        {a.severity === 'critical' ? 'Kritis' : 'Peringatan'}
-                      </Badge>
-                    </div>
-                  ))
+                    ))}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -371,22 +433,24 @@ export const DashboardPage: React.FC = () => {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 text-[#20A88A]" /> Agenda Hari Ini
+                  <CalendarClock className="h-4 w-4 text-[#137C66] dark:text-[#20A88A]" /> Agenda Hari Ini
                 </CardTitle>
                 <CardDescription>Kegiatan, pengingat, dan tenggat hari ini</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-2.5">
+              <CardContent>
                 {snapshot.todayAgenda.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">
+                  <p className="text-xs text-muted-foreground py-6 text-center">
                     Tidak ada agenda terjadwal untuk hari ini.
                   </p>
                 ) : (
-                  snapshot.todayAgenda.slice(0, 6).map((item) => (
-                    <div key={item.id} className="rounded-lg bg-muted/60 p-2.5">
-                      <p className="text-xs font-semibold text-foreground">{item.title}</p>
-                      <p className="text-[11px] text-muted-foreground">{item.meta}</p>
-                    </div>
-                  ))
+                  <div className="divide-y divide-border">
+                    {snapshot.todayAgenda.slice(0, 6).map((item) => (
+                      <div key={item.id} className="py-2.5 first:pt-0 last:pb-0">
+                        <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">{item.meta}</p>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -397,21 +461,23 @@ export const DashboardPage: React.FC = () => {
                 <CardTitle>Progres Proyek</CardTitle>
                 <CardDescription>Dihitung otomatis dari rasio tugas selesai</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent className="space-y-3.5">
                 {snapshot.projectProgressList.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">
+                  <p className="text-xs text-muted-foreground py-6 text-center">
                     Belum ada proyek aktif.
                   </p>
                 ) : (
                   snapshot.projectProgressList.slice(0, 5).map((p) => (
-                    <div key={p.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                    <div key={p.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-foreground truncate">{p.name}</span>
-                        <span className="font-bold text-[#20A88A]">{p.progress}%</span>
+                        <span className="font-bold text-[#137C66] dark:text-[#20A88A] tabular-nums shrink-0">
+                          {p.progress}%
+                        </span>
                       </div>
                       <div className="h-2 rounded-full bg-muted overflow-hidden">
                         <div
-                          className="h-full bg-[#20A88A] rounded-full transition-all"
+                          className="h-full bg-[#137C66] dark:bg-[#20A88A] rounded-full transition-all duration-300"
                           style={{ width: `${p.progress}%` }}
                         />
                       </div>
@@ -430,17 +496,17 @@ export const DashboardPage: React.FC = () => {
                 <CardDescription>Beban tugas dan capaian anggota aktif</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="space-y-2.5">
+                <div className="divide-y divide-border">
                   {snapshot.teamActivity.map((m) => (
                     <div
                       key={m.memberId}
-                      className="flex items-center justify-between rounded-lg border border-border p-3 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0 text-xs"
                     >
-                      <div>
-                        <p className="font-bold text-foreground">{m.name}</p>
+                      <div className="min-w-0">
+                        <p className="font-bold text-foreground truncate">{m.name}</p>
                         <p className="text-muted-foreground capitalize">{m.role}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                         <Badge variant="navy">{m.open} berjalan</Badge>
                         <Badge variant="teal">{m.completed} selesai</Badge>
                         {m.overdue > 0 && <Badge variant="destructive">{m.overdue} terlambat</Badge>}
@@ -457,21 +523,21 @@ export const DashboardPage: React.FC = () => {
                 <CardDescription>Riwayat audit lintas modul usaha</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                <div className="divide-y divide-border max-h-72 overflow-y-auto pr-1">
                   {snapshot.recentActivities.length === 0 ? (
-                    <p className="text-xs text-muted-foreground text-center py-4">
+                    <p className="text-xs text-muted-foreground text-center py-6">
                       Belum ada aktivitas tercatat.
                     </p>
                   ) : (
                     snapshot.recentActivities.map((act) => (
-                      <div key={act.id} className="text-xs border-b border-border pb-2 last:border-0">
+                      <div key={act.id} className="text-xs py-2.5 first:pt-0 last:pb-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-foreground">{act.actor_name}</span>
-                          <span className="text-[11px] text-muted-foreground">
+                          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
                             {formatDateTime(act.created_at, tz)}
                           </span>
                         </div>
-                        <p className="text-muted-foreground mt-0.5">{act.summary}</p>
+                        <p className="text-muted-foreground mt-0.5 leading-relaxed">{act.summary}</p>
                       </div>
                     ))
                   )}

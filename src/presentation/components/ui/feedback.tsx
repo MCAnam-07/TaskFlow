@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '@/presentation/lib/utils';
 import { useAppStore } from '@/presentation/store/app-store';
@@ -9,12 +9,18 @@ export const PageHeader: React.FC<{
   subtitle?: string;
   actions?: React.ReactNode;
 }> = ({ title, subtitle, actions }) => (
-  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-    <div>
-      <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
-      {subtitle && <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
+  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 mb-5">
+    <div className="min-w-0">
+      <h1 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] text-foreground leading-tight">
+        {title}
+      </h1>
+      {subtitle && (
+        <p className="text-xs sm:text-sm text-muted-foreground mt-1 max-w-2xl leading-relaxed">
+          {subtitle}
+        </p>
+      )}
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
   </div>
 );
 
@@ -26,21 +32,30 @@ export const StatCard: React.FC<{
   tone?: 'navy' | 'teal' | 'amber' | 'danger';
 }> = ({ label, value, sublabel, icon, tone = 'navy' }) => {
   const iconBg = {
-    navy: 'bg-[#16324F]/10 text-[#16324F] dark:bg-[#1f446b]/40 dark:text-slate-100',
-    teal: 'bg-[#DFF5EF] text-[#20A88A] dark:bg-[#123d35] dark:text-[#6ee7cb]',
-    amber: 'bg-[#FEF3C7] text-[#b47c11] dark:bg-[#453009] dark:text-[#F4B942]',
-    danger: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
+    navy: 'bg-[#16324F]/10 text-[#16324F] dark:bg-[#1F446B]/45 dark:text-slate-100',
+    teal: 'bg-[#DFF5EF] text-[#137C66] dark:bg-[#123D35] dark:text-[#6EE7CB]',
+    amber: 'bg-[#FEF3C7] text-[#A16207] dark:bg-[#453009] dark:text-[#F4B942]',
+    danger: 'bg-red-50 text-red-700 dark:bg-red-950/80 dark:text-red-300',
   }[tone];
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4 shadow-xs flex items-start justify-between gap-3">
+    <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 shadow-[var(--shadow-card)] transition-colors hover:border-foreground/15 flex items-start justify-between gap-2.5 sm:gap-3">
       <div className="min-w-0">
-        <p className="text-xs font-medium text-muted-foreground">{label}</p>
-        <p className="text-xl font-bold tracking-tight text-foreground mt-1 truncate">{value}</p>
-        {sublabel && <p className="text-xs text-muted-foreground mt-1 truncate">{sublabel}</p>}
+        <p className="text-xs font-medium text-muted-foreground leading-snug">{label}</p>
+        <p className="text-xl sm:text-2xl font-bold tracking-[-0.02em] tabular-nums text-foreground mt-1.5 leading-none truncate">
+          {value}
+        </p>
+        {sublabel && (
+          <p className="text-[11px] text-muted-foreground mt-2 leading-snug line-clamp-1">{sublabel}</p>
+        )}
       </div>
       {icon && (
-        <div className={cn('h-10 w-10 rounded-xl flex items-center justify-center shrink-0', iconBg)}>
+        <div
+          className={cn(
+            'h-8 w-8 sm:h-9 sm:w-9 rounded-lg flex items-center justify-center shrink-0',
+            iconBg,
+          )}
+        >
           {icon}
         </div>
       )}
@@ -48,10 +63,29 @@ export const StatCard: React.FC<{
   );
 };
 
-export const LoadingState: React.FC<{ message?: string }> = ({ message = 'Memuat data lokal...' }) => (
-  <div className="flex flex-col items-center justify-center py-14 text-muted-foreground gap-3">
-    <Loader2 className="h-7 w-7 animate-spin text-[#20A88A]" />
-    <p className="text-sm font-medium">{message}</p>
+export const LoadingState: React.FC<{ message?: string }> = ({
+  message = 'Memuat data lokal...',
+}) => (
+  <div role="status" aria-live="polite" className="space-y-4 py-2">
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {[0, 1, 2, 3].map((idx) => (
+        <div
+          key={idx}
+          className="rounded-xl border border-border bg-card p-4 space-y-2.5 animate-pulse"
+        >
+          <div className="h-3 w-24 rounded bg-muted" />
+          <div className="h-6 w-16 rounded bg-muted" />
+          <div className="h-2.5 w-28 rounded bg-muted/70" />
+        </div>
+      ))}
+    </div>
+    <div className="rounded-xl border border-border bg-card p-5 space-y-3 animate-pulse">
+      <div className="h-4 w-44 rounded bg-muted" />
+      <div className="h-3 w-full rounded bg-muted/70" />
+      <div className="h-3 w-5/6 rounded bg-muted/70" />
+      <div className="h-3 w-2/3 rounded bg-muted/60" />
+    </div>
+    <p className="text-xs font-medium text-muted-foreground text-center">{message}</p>
   </div>
 );
 
@@ -60,15 +94,25 @@ export const EmptyState: React.FC<{
   title: string;
   description: string;
   action?: React.ReactNode;
-}> = ({ icon, title, description, action }) => (
-  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/60 py-12 px-6 text-center">
+  variant?: 'card' | 'inline';
+}> = ({ icon, title, description, action, variant = 'card' }) => (
+  <div
+    className={cn(
+      'flex flex-col items-center justify-center py-10 px-6 text-center',
+      variant === 'card'
+        ? 'rounded-xl border border-border bg-card/80 shadow-[var(--shadow-card)]'
+        : 'rounded-lg bg-muted/30',
+    )}
+  >
     {icon && (
-      <div className="h-12 w-12 rounded-2xl bg-[#DFF5EF] dark:bg-[#16324F] text-[#16324F] dark:text-[#20A88A] flex items-center justify-center mb-3">
+      <div className="h-11 w-11 rounded-xl bg-[#DFF5EF] dark:bg-[#16324F] text-[#137C66] dark:text-[#6EE7CB] flex items-center justify-center mb-3">
         {icon}
       </div>
     )}
-    <h3 className="text-base font-bold text-foreground">{title}</h3>
-    <p className="text-sm text-muted-foreground max-w-md mt-1">{description}</p>
+    <h3 className="text-sm sm:text-base font-bold text-foreground">{title}</h3>
+    <p className="text-xs sm:text-sm text-muted-foreground max-w-md mt-1 leading-relaxed">
+      {description}
+    </p>
     {action && <div className="mt-4">{action}</div>}
   </div>
 );
@@ -83,7 +127,7 @@ export const ErrorBanner: React.FC<{ message: string; onRetry?: () => void }> = 
   >
     <div className="flex items-start gap-2.5">
       <XCircle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-      <p className="text-sm text-red-800 dark:text-red-200">{message}</p>
+      <p className="text-sm text-red-800 dark:text-red-200 leading-relaxed">{message}</p>
     </div>
     {onRetry && (
       <Button size="sm" variant="outline" onClick={onRetry}>
@@ -143,15 +187,15 @@ export const PaginationBar: React.FC<{
   const to = Math.min(totalItems, page * pageSize);
 
   return (
-    <div className="flex items-center justify-between gap-3 pt-4 border-t border-border mt-4 text-xs text-muted-foreground">
-      <span>
+    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border mt-4 text-xs text-muted-foreground">
+      <span className="tabular-nums">
         Menampilkan {from}–{to} dari {totalItems} data
       </span>
       <div className="flex items-center gap-1.5">
         <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
           Sebelumnya
         </Button>
-        <span className="px-2 font-semibold text-foreground">
+        <span className="px-2 font-semibold text-foreground tabular-nums">
           {page} / {totalPages}
         </span>
         <Button
@@ -175,39 +219,53 @@ export const ToastViewport: React.FC = () => {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-20 md:bottom-5 right-4 z-[60] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-sm"
+      className="fixed bottom-20 lg:bottom-5 right-4 z-[60] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-sm"
     >
       {toasts.map((t) => {
+        const toneBorder =
+          t.type === 'success'
+            ? 'border-[#20A88A]/40'
+            : t.type === 'error'
+              ? 'border-destructive/40'
+              : t.type === 'warning'
+                ? 'border-[#F4B942]/50'
+                : 'border-border';
+
         const icon =
           t.type === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 text-[#20A88A] shrink-0" />
+            <CheckCircle2 className="h-4 w-4 text-[#137C66] dark:text-[#20A88A] shrink-0" />
           ) : t.type === 'error' ? (
-            <XCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <XCircle className="h-4 w-4 text-destructive shrink-0" />
           ) : t.type === 'warning' ? (
-            <AlertTriangle className="h-4 w-4 text-[#d99714] shrink-0" />
+            <AlertTriangle className="h-4 w-4 text-[#C68A12] dark:text-[#F4B942] shrink-0" />
           ) : (
-            <Info className="h-4 w-4 text-[#16324F] dark:text-[#20A88A] shrink-0" />
+            <Info className="h-4 w-4 text-[#16324F] dark:text-[#6EE7CB] shrink-0" />
           );
 
         return (
           <div
             key={t.id}
-            className="rounded-xl border border-border bg-card shadow-lg p-3.5 flex items-start gap-2.5"
+            className={cn(
+              'tf-animate-toast rounded-xl border bg-card shadow-[var(--shadow-elevated)] p-3.5 flex items-start gap-2.5',
+              toneBorder,
+            )}
           >
             <div className="mt-0.5">{icon}</div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-foreground">{t.title}</p>
+              <p className="text-sm font-semibold text-foreground leading-snug">{t.title}</p>
               {t.description && (
-                <p className="text-xs text-muted-foreground mt-0.5 break-words">{t.description}</p>
+                <p className="text-xs text-muted-foreground mt-0.5 break-words leading-relaxed">
+                  {t.description}
+                </p>
               )}
             </div>
             <button
               type="button"
               onClick={() => dismissToast(t.id)}
               aria-label="Tutup notifikasi"
-              className="text-muted-foreground hover:text-foreground cursor-pointer"
+              className="h-6 w-6 -mr-1 -mt-0.5 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         );

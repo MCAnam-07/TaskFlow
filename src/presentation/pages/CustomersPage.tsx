@@ -146,7 +146,7 @@ export const CustomersPage: React.FC = () => {
       />
 
       <div className="relative max-w-md">
-        <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-2.5" />
+        <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <Input
           className="pl-9"
           placeholder="Cari nama, nomor HP, atau email..."

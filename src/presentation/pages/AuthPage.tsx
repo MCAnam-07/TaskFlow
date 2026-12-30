@@ -463,68 +463,91 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F8] dark:bg-[#0B1927] flex flex-col lg:flex-row">
-      {/* Left Brand Panel */}
-      <div className="lg:w-[44%] bg-[#102D46] text-white p-8 lg:p-12 flex flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-3 mb-8">
-            <div className="h-11 w-11 rounded-2xl bg-[#20A88A] text-[#081822] flex items-center justify-center font-extrabold text-lg">
+    <div className="min-h-screen bg-background flex flex-col lg:flex-row">
+      {/* Left Brand Panel (compact header on mobile so auth form appears above the fold) */}
+      <div
+        className="relative overflow-hidden lg:w-[44%] bg-[#102D46] text-white px-5 py-5 sm:px-8 sm:py-6 lg:p-12 flex flex-col justify-between"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 86% 14%, rgba(32, 168, 138, 0.16), transparent 52%), radial-gradient(circle at 12% 88%, rgba(244, 185, 66, 0.08), transparent 45%)',
+        }}
+      >
+        <div className="relative z-10">
+          <div className="flex items-center gap-3 mb-3 lg:mb-10">
+            <div className="h-9 w-9 lg:h-11 lg:w-11 rounded-xl bg-[#20A88A] text-[#081822] flex items-center justify-center font-extrabold text-sm lg:text-lg tracking-tight shrink-0 shadow-xs">
               TF
             </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">TaskFlow UMKM</h1>
-              <p className="text-xs text-[#DFF5EF]/80">Integrated Business Productivity &amp; Automation</p>
+            <div className="min-w-0">
+              <h1 className="text-base lg:text-xl font-bold tracking-[-0.02em] leading-tight">
+                TaskFlow UMKM
+              </h1>
+              <p className="text-[11px] lg:text-xs text-[#DFF5EF]/80 truncate">
+                Integrated Business Productivity &amp; Automation
+              </p>
             </div>
           </div>
 
-          <h2 className="text-3xl lg:text-4xl font-bold leading-tight tracking-tight mb-4">
+          <h2 className="text-lg sm:text-2xl lg:text-4xl font-bold leading-snug lg:leading-[1.15] tracking-[-0.025em] lg:mb-4">
             Atur Pekerjaan. Otomatiskan Proses. Kembangkan Usaha.
           </h2>
-          <p className="text-sm text-slate-300 leading-relaxed max-w-md mb-8">
+          <p className="hidden lg:block text-sm text-slate-300 leading-relaxed max-w-md mb-8">
             Kelola tugas harian, proyek tim, jadwal, SOP, otomatisasi lokal, penjualan, stok,
-            pembelian, dan ringkasan kas — berjalan <strong>offline-first</strong> sekaligus mendukung{' '}
-            <strong>sinkronisasi tim online (Supabase)</strong>, <strong>verifikasi email</strong>, dan{' '}
-            <strong>2FAS Auth / Authenticator TOTP</strong>.
+            pembelian, dan ringkasan kas — berjalan <strong className="text-white">offline-first</strong>{' '}
+            sekaligus mendukung <strong className="text-white">sinkronisasi tim online (Supabase)</strong>,{' '}
+            <strong className="text-white">verifikasi email</strong>, dan{' '}
+            <strong className="text-white">2FAS Auth / Authenticator TOTP</strong>.
           </p>
 
-          <div className="space-y-3.5 text-sm">
-            <div className="flex items-start gap-3">
-              <WifiOff className="h-5 w-5 text-[#20A88A] shrink-0 mt-0.5" />
+          <div className="hidden lg:block space-y-4 text-sm">
+            <div className="flex items-start gap-3.5">
+              <div className="h-9 w-9 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                <WifiOff className="h-4 w-4 text-[#20A88A]" />
+              </div>
               <div>
-                <p className="font-semibold">Offline-First &amp; Hybrid Cloud Sync</p>
-                <p className="text-xs text-slate-300">Tetap jalan saat sinyal putus di IndexedDB/SQLite dan otomatis tersinkronisasi saat online.</p>
+                <p className="font-semibold text-white leading-snug">Offline-First &amp; Hybrid Cloud Sync</p>
+                <p className="text-xs text-slate-300/90 mt-0.5 leading-relaxed">
+                  Tetap jalan saat sinyal putus di IndexedDB/SQLite dan otomatis tersinkronisasi saat online.
+                </p>
               </div>
             </div>
-            <div className="flex items-start gap-3">
-              <Smartphone className="h-5 w-5 text-[#20A88A] shrink-0 mt-0.5" />
+            <div className="flex items-start gap-3.5">
+              <div className="h-9 w-9 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                <Smartphone className="h-4 w-4 text-[#20A88A]" />
+              </div>
               <div>
-                <p className="font-semibold">Keamanan Email &amp; 2FAS Auth (Standar Terbuka)</p>
-                <p className="text-xs text-slate-300">
+                <p className="font-semibold text-white leading-snug">
+                  Keamanan Email &amp; 2FAS Auth (Standar Terbuka)
+                </p>
+                <p className="text-xs text-slate-300/90 mt-0.5 leading-relaxed">
                   Dukung 2FAS Auth (bebas ekosistem Google), Aegis, Ente Auth, hingga Google Authenticator serta pemulihan verifikasi email.
                 </p>
               </div>
             </div>
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-[#F4B942] shrink-0 mt-0.5" />
+            <div className="flex items-start gap-3.5">
+              <div className="h-9 w-9 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                <CheckCircle2 className="h-4 w-4 text-[#F4B942]" />
+              </div>
               <div>
-                <p className="font-semibold">Multi-Perangkat RBAC &amp; Kendali Owner</p>
-                <p className="text-xs text-slate-300">Undang tim sesuai peran, ubah hak akses kapan saja, dan backup terenkripsi AES-256-GCM.</p>
+                <p className="font-semibold text-white leading-snug">Multi-Perangkat RBAC &amp; Kendali Owner</p>
+                <p className="text-xs text-slate-300/90 mt-0.5 leading-relaxed">
+                  Undang tim sesuai peran, ubah hak akses kapan saja, dan backup terenkripsi AES-256-GCM.
+                </p>
               </div>
             </div>
           </div>
         </div>
 
-        <p className="text-xs text-slate-400 mt-8">
+        <p className="hidden lg:block relative z-10 text-xs text-slate-400/90 mt-8 pt-4 border-t border-white/10 leading-relaxed">
           Seluruh password &amp; kode pemulihan di-hash secara lokal (PBKDF2-SHA256). Verifikasi 2FAS Auth bekerja 100% offline.
         </p>
       </div>
 
       {/* Right Auth Form Panel */}
-      <div className="flex-1 flex items-center justify-center p-6 lg:p-12">
-        <Card className="w-full max-w-lg shadow-lg">
-          <CardContent className="p-6 sm:p-8">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 lg:p-12">
+        <Card className="w-full max-w-lg shadow-[var(--shadow-elevated)]">
+          <CardContent className="p-5 sm:p-7">
             {mode !== 'recover' ? (
-              <div className="flex rounded-xl bg-muted p-1 mb-6 gap-1">
+              <div className="grid grid-cols-3 rounded-lg bg-muted p-1 mb-5 gap-1">
                 <button
                   type="button"
                   data-testid="auth-tab-login"
@@ -533,7 +556,7 @@ export const AuthPage: React.FC = () => {
                     setError(null);
                     setInfoMsg(null);
                   }}
-                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  className={`py-2 px-1.5 text-[11px] sm:text-xs font-bold rounded-md transition-all whitespace-nowrap cursor-pointer ${
                     mode === 'login'
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -549,7 +572,7 @@ export const AuthPage: React.FC = () => {
                     setError(null);
                     setInfoMsg(null);
                   }}
-                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  className={`py-2 px-1.5 text-[11px] sm:text-xs font-bold rounded-md transition-all whitespace-nowrap cursor-pointer ${
                     mode === 'register'
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -565,7 +588,7 @@ export const AuthPage: React.FC = () => {
                     setError(null);
                     setInfoMsg(null);
                   }}
-                  className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  className={`py-2 px-1.5 text-[11px] sm:text-xs font-bold rounded-md transition-all whitespace-nowrap cursor-pointer ${
                     mode === 'join'
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -1319,6 +1342,9 @@ export const AuthPage: React.FC = () => {
             )}
           </CardContent>
         </Card>
+        <p className="lg:hidden text-[11px] text-muted-foreground text-center mt-4 max-w-md px-2 leading-relaxed">
+          Seluruh password &amp; kode pemulihan di-hash secara lokal (PBKDF2-SHA256). Verifikasi 2FAS Auth bekerja 100% offline.
+        </p>
       </div>
     </div>
   );

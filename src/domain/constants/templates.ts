@@ -27,9 +27,9 @@ export const BUSINESS_CATEGORIES: { value: BusinessCategory; label: string }[] =
 ];
 
 export const INDONESIA_TIMEZONES = [
-  { value: 'Asia/Makassar', label: 'WITA (Asia/Makassar — UTC+8)' },
-  { value: 'Asia/Jakarta', label: 'WIB (Asia/Jakarta — UTC+7)' },
-  { value: 'Asia/Jayapura', label: 'WIT (Asia/Jayapura — UTC+9)' },
+  { value: 'Asia/Makassar', label: 'WITA · Makassar (+8)' },
+  { value: 'Asia/Jakarta', label: 'WIB · Jakarta (+7)' },
+  { value: 'Asia/Jayapura', label: 'WIT · Jayapura (+9)' },
 ] as const;
 
 export interface SopTemplateDefinition {

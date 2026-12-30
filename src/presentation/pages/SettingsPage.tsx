@@ -390,7 +390,7 @@ export const SettingsPage: React.FC = () => {
         subtitle="Kelola profil multi-usaha, keamanan lokal, backup AES-256-GCM, lisensi tanda tangan digital, dan audit trail."
       />
 
-      <div className="flex flex-wrap gap-1.5 bg-card border border-border rounded-xl p-1.5 w-fit">
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full bg-card border border-border rounded-xl p-1 w-fit shadow-[var(--shadow-card)]">
         {(
           [
             { key: 'business', label: 'Profil & Multi-Usaha' },
@@ -407,8 +407,10 @@ export const SettingsPage: React.FC = () => {
             type="button"
             data-testid={`settings-tab-${t.key}`}
             onClick={() => setTab(t.key)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-              tab === t.key ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]' : 'text-muted-foreground hover:bg-muted'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              tab === t.key
+                ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             {t.label}

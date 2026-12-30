@@ -150,14 +150,14 @@ export const SopNotesPage: React.FC = () => {
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1.5 bg-card border border-border rounded-xl p-1.5">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full bg-card border border-border rounded-xl p-1 w-fit shadow-[var(--shadow-card)]">
           <button
             type="button"
             onClick={() => setTab('sop')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               tab === 'sop'
                 ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
-                : 'text-muted-foreground hover:bg-muted'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             Prosedur SOP ({sops.length})
@@ -165,10 +165,10 @@ export const SopNotesPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTab('notes')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               tab === 'notes'
                 ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
-                : 'text-muted-foreground hover:bg-muted'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             Catatan Usaha ({notes.length})

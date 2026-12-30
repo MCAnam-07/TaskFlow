@@ -151,12 +151,14 @@ export const InventoryPage: React.FC = () => {
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1.5 bg-card border border-border rounded-xl p-1.5">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full bg-card border border-border rounded-xl p-1 w-fit shadow-[var(--shadow-card)]">
           <button
             type="button"
             onClick={() => setTab('products')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-              tab === 'products' ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]' : 'text-muted-foreground hover:bg-muted'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              tab === 'products'
+                ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             Katalog Produk ({products.length})
@@ -164,8 +166,10 @@ export const InventoryPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTab('alerts')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-              tab === 'alerts' ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]' : 'text-muted-foreground hover:bg-muted'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              tab === 'alerts'
+                ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             Peringatan Stok ({alerts.length})
@@ -173,8 +177,10 @@ export const InventoryPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTab('movements')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-              tab === 'movements' ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]' : 'text-muted-foreground hover:bg-muted'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              tab === 'movements'
+                ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             Riwayat Mutasi ({movements.length})
@@ -182,7 +188,7 @@ export const InventoryPage: React.FC = () => {
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-2.5" />
+          <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input className="pl-9" placeholder="Cari SKU atau nama..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       </div>

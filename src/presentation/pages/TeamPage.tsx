@@ -237,7 +237,7 @@ export const TeamPage: React.FC = () => {
         </div>
       )}
 
-      <div className="flex gap-1.5 bg-card border border-border rounded-xl p-1.5 w-fit">
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full bg-card border border-border rounded-xl p-1 w-fit shadow-[var(--shadow-card)]">
         {(
           [
             { key: 'members', label: 'Anggota & Beban Kerja' },
@@ -249,10 +249,10 @@ export const TeamPage: React.FC = () => {
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               tab === t.key
                 ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
-                : 'text-muted-foreground hover:bg-muted'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             {t.label}
@@ -268,10 +268,10 @@ export const TeamPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {workloads.map((w) => (
             <Card key={w.member.id}>
-              <CardContent className="p-4 space-y-3">
+              <CardContent className="p-4 space-y-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-10 w-10 rounded-full bg-[#16324F] text-white flex items-center justify-center font-bold text-sm shrink-0">
+                    <div className="h-10 w-10 rounded-lg bg-[#16324F] dark:bg-[#1F446B] text-white flex items-center justify-center font-bold text-sm shrink-0">
                       {w.member.full_name.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0">
@@ -279,9 +279,9 @@ export const TeamPage: React.FC = () => {
                       <p className="text-xs text-muted-foreground truncate">
                         {w.member.job_title || 'Anggota'} {w.member.phone ? `• ${w.member.phone}` : ''}
                       </p>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                         <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground font-mono truncate max-w-[200px]">
-                          <Mail className="h-3 w-3 text-[#20A88A] shrink-0" />
+                          <Mail className="h-3 w-3 text-[#137C66] dark:text-[#20A88A] shrink-0" />
                           {w.member.email || 'Belum ada email'}
                         </span>
                         {w.member.email ? (
@@ -309,31 +309,31 @@ export const TeamPage: React.FC = () => {
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-center bg-muted/50 rounded-lg p-2.5 text-xs">
+                <div className="grid grid-cols-3 gap-2 text-center bg-muted/50 rounded-lg p-2.5 text-xs tabular-nums">
                   <div>
                     <p className="font-bold text-foreground">{w.openTasks}</p>
                     <p className="text-[11px] text-muted-foreground">Berjalan</p>
                   </div>
                   <div>
-                    <p className="font-bold text-[#20A88A]">{w.completedTasks}</p>
+                    <p className="font-bold text-[#137C66] dark:text-[#20A88A]">{w.completedTasks}</p>
                     <p className="text-[11px] text-muted-foreground">Selesai</p>
                   </div>
                   <div>
-                    <p className={`font-bold ${w.overdueTasks > 0 ? 'text-red-600' : 'text-foreground'}`}>
+                    <p className={`font-bold ${w.overdueTasks > 0 ? 'text-destructive' : 'text-foreground'}`}>
                       {w.overdueTasks}
                     </p>
                     <p className="text-[11px] text-muted-foreground">Terlambat</p>
                   </div>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex justify-between text-xs">
                     <span className="text-muted-foreground">Tingkat Penyelesaian</span>
-                    <span className="font-bold">{w.completionRate}%</span>
+                    <span className="font-bold tabular-nums">{w.completionRate}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-muted overflow-hidden">
                     <div
-                      className="h-full bg-[#20A88A] rounded-full"
+                      className="h-full bg-[#137C66] dark:bg-[#20A88A] rounded-full transition-all duration-300"
                       style={{ width: `${w.completionRate}%` }}
                     />
                   </div>

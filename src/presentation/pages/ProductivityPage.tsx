@@ -368,44 +368,49 @@ export const ProductivityPage: React.FC = () => {
         }
       />
 
-      {/* View Switcher Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-card border border-border rounded-xl p-1.5">
-        {(
-          [
-            { key: 'list', label: 'Daftar', icon: List },
-            { key: 'kanban', label: 'Kanban', icon: Columns3 },
-            { key: 'calendar', label: 'Kalender Tugas', icon: CalendarIcon },
-            { key: 'my_tasks', label: 'Tugas Saya', icon: UserCheck },
-            { key: 'overdue', label: 'Terlambat', icon: AlertTriangle },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = view === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => {
-                setView(tab.key);
-                setPage(1);
-              }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                active
-                  ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" /> {tab.label}
-            </button>
-          );
-        })}
+      {/* View Switcher Tabs & Count */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full bg-card border border-border rounded-xl p-1 w-fit shadow-[var(--shadow-card)]">
+          {(
+            [
+              { key: 'list', label: 'Daftar', icon: List },
+              { key: 'kanban', label: 'Kanban', icon: Columns3 },
+              { key: 'calendar', label: 'Kalender Tugas', icon: CalendarIcon },
+              { key: 'my_tasks', label: 'Tugas Saya', icon: UserCheck },
+              { key: 'overdue', label: 'Terlambat', icon: AlertTriangle },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = view === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  setView(tab.key);
+                  setPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" /> {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {tasks.length} tugas ditemukan
+        </span>
       </div>
 
       {/* Search & Filter Controls */}
       <Card>
-        <CardContent className="p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-          <div className="relative lg:col-span-2">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-2.5" />
+        <CardContent className="p-3 grid grid-cols-2 lg:grid-cols-6 gap-2">
+          <div className="relative col-span-2">
+            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               className="pl-9"
               placeholder="Cari judul atau deskripsi tugas..."
@@ -488,65 +493,88 @@ export const ProductivityPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3.5 overflow-x-auto pb-2">
           {KANBAN_STATUSES.map((colStatus) => {
             const colTasks = tasks.filter((t) => t.status === colStatus);
+            const dotColor =
+              colStatus === 'backlog'
+                ? 'bg-slate-400'
+                : colStatus === 'todo'
+                  ? 'bg-[#16324F] dark:bg-sky-400'
+                  : colStatus === 'in_progress'
+                    ? 'bg-blue-500'
+                    : colStatus === 'review'
+                      ? 'bg-[#F4B942]'
+                      : 'bg-[#20A88A]';
             return (
               <div
                 key={colStatus}
-                className="rounded-xl border border-border bg-muted/40 p-3 flex flex-col gap-2.5 min-h-[340px]"
+                className="rounded-xl border border-border bg-muted/35 dark:bg-muted/25 p-3 flex flex-col gap-2.5 min-h-[340px]"
               >
-                <div className="flex items-center justify-between pb-2 border-b border-border">
-                  <span className="text-xs font-bold text-foreground">
+                <div className="flex items-center justify-between pb-2.5 border-b border-border/80">
+                  <span className="flex items-center gap-2 text-xs font-bold text-foreground">
+                    <span className={`h-2 w-2 rounded-full shrink-0 ${dotColor}`} aria-hidden="true" />
                     {STATUS_META[colStatus].label}
                   </span>
-                  <Badge variant={STATUS_META[colStatus].badge}>{colTasks.length}</Badge>
+                  <Badge variant={STATUS_META[colStatus].badge} className="tabular-nums">
+                    {colTasks.length}
+                  </Badge>
                 </div>
-                <div className="space-y-2.5">
-                  {colTasks.map((task) => {
-                    const overdue = isTaskOverdue(task);
-                    return (
-                      <div
-                        key={task.id}
-                        className="rounded-xl border border-border bg-card p-3 shadow-xs space-y-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void openTaskDetails(task.id)}
-                          className="text-left text-xs font-bold text-foreground hover:text-[#20A88A] cursor-pointer block w-full"
+                {colTasks.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center py-8">
+                    <p className="text-[11px] text-muted-foreground/80">Belum ada tugas</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {colTasks.map((task) => {
+                      const overdue = isTaskOverdue(task);
+                      return (
+                        <div
+                          key={task.id}
+                          className="rounded-xl border border-border bg-card p-3 shadow-[var(--shadow-card)] transition-colors hover:border-foreground/20 space-y-2.5"
                         >
-                          {task.title}
-                        </button>
-                        <div className="flex flex-wrap gap-1">
-                          <Badge variant={PRIORITY_META[task.priority].badge}>
-                            {PRIORITY_META[task.priority].label}
-                          </Badge>
-                          {task.recurring_schedule_id && (
-                            <Badge variant="teal">
-                              <Repeat className="h-3 w-3" /> Berulang
-                            </Badge>
-                          )}
-                          {overdue && <Badge variant="destructive">Terlambat</Badge>}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground flex items-center justify-between">
-                          <span>{task.assignee_member_id ? memberMap.get(task.assignee_member_id) : 'Belum ditugaskan'}</span>
-                          <span>{task.due_date ? formatDate(task.due_date, tz) : '-'}</span>
-                        </div>
-                        {canUpdate && (
-                          <Select
-                            aria-label={`Pindah status ${task.title}`}
-                            value={task.status}
-                            onChange={(e) => void handleQuickStatus(task, e.target.value as TaskStatus)}
-                            className="h-7 text-[11px]"
+                          <button
+                            type="button"
+                            onClick={() => void openTaskDetails(task.id)}
+                            className="text-left text-xs font-bold text-foreground hover:text-[#137C66] dark:hover:text-[#20A88A] leading-snug cursor-pointer block w-full"
                           >
-                            {Object.entries(STATUS_META).map(([k, v]) => (
-                              <option key={k} value={k}>
-                                {v.label}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                            {task.title}
+                          </button>
+                          <div className="flex flex-wrap gap-1">
+                            <Badge variant={PRIORITY_META[task.priority].badge}>
+                              {PRIORITY_META[task.priority].label}
+                            </Badge>
+                            {task.recurring_schedule_id && (
+                              <Badge variant="teal">
+                                <Repeat className="h-3 w-3" /> Berulang
+                              </Badge>
+                            )}
+                            {overdue && <Badge variant="destructive">Terlambat</Badge>}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground flex items-center justify-between gap-2 pt-0.5">
+                            <span className="truncate">
+                              {task.assignee_member_id ? memberMap.get(task.assignee_member_id) : 'Belum ditugaskan'}
+                            </span>
+                            <span className={`tabular-nums shrink-0 ${overdue ? 'text-destructive font-semibold' : ''}`}>
+                              {task.due_date ? formatDate(task.due_date, tz) : '-'}
+                            </span>
+                          </div>
+                          {canUpdate && (
+                            <Select
+                              aria-label={`Pindah status ${task.title}`}
+                              value={task.status}
+                              onChange={(e) => void handleQuickStatus(task, e.target.value as TaskStatus)}
+                              className="h-8 sm:h-7 text-[11px]"
+                            >
+                              {Object.entries(STATUS_META).map(([k, v]) => (
+                                <option key={k} value={k}>
+                                  {v.label}
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -555,61 +583,63 @@ export const ProductivityPage: React.FC = () => {
         <Card>
           <CardContent className="p-4 space-y-3">
             <h3 className="text-sm font-bold text-foreground">Daftar Tenggat Tugas Berurutan</h3>
-            {tasks
-              .filter((t) => t.due_date)
-              .sort((a, b) => (a.due_date ?? '').localeCompare(b.due_date ?? ''))
-              .map((t) => (
-                <div
-                  key={t.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border p-3"
-                >
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => void openTaskDetails(t.id)}
-                      className="text-sm font-bold text-foreground hover:text-[#20A88A] cursor-pointer text-left"
-                    >
-                      {t.title}
-                    </button>
-                    <p className="text-xs text-muted-foreground">
-                      Tenggat: {formatDate(t.due_date, tz)} • PJ:{' '}
-                      {t.assignee_member_id ? memberMap.get(t.assignee_member_id) : '-'}
-                    </p>
+            <div className="divide-y divide-border">
+              {tasks
+                .filter((t) => t.due_date)
+                .sort((a, b) => (a.due_date ?? '').localeCompare(b.due_date ?? ''))
+                .map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-3 first:pt-1 last:pb-0"
+                  >
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => void openTaskDetails(t.id)}
+                        className="text-sm font-bold text-foreground hover:text-[#137C66] dark:hover:text-[#20A88A] cursor-pointer text-left"
+                      >
+                        {t.title}
+                      </button>
+                      <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
+                        Tenggat: {formatDate(t.due_date, tz)} • PJ:{' '}
+                        {t.assignee_member_id ? memberMap.get(t.assignee_member_id) : '-'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant={PRIORITY_META[t.priority].badge}>
+                        {PRIORITY_META[t.priority].label}
+                      </Badge>
+                      <Badge variant={STATUS_META[t.status].badge}>
+                        {STATUS_META[t.status].label}
+                      </Badge>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant={PRIORITY_META[t.priority].badge}>
-                      {PRIORITY_META[t.priority].label}
-                    </Badge>
-                    <Badge variant={STATUS_META[t.status].badge}>
-                      {STATUS_META[t.status].label}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
+                ))}
+            </div>
           </CardContent>
         </Card>
       ) : (
-        <Card>
-          <CardContent className="p-4">
+        <Card className="overflow-hidden">
+          <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
-                    <th className="py-2.5 pr-3">Tugas</th>
-                    <th className="py-2.5 px-2">Prioritas</th>
-                    <th className="py-2.5 px-2">Status</th>
-                    <th className="py-2.5 px-2">Penanggung Jawab</th>
-                    <th className="py-2.5 px-2">Tenggat</th>
-                    <th className="py-2.5 pl-2 text-right">Aksi</th>
+                  <tr className="bg-muted/45 border-b border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <th className="py-2.5 pl-4 pr-3 min-w-[220px]">Tugas</th>
+                    <th className="py-2.5 px-2.5">Prioritas</th>
+                    <th className="py-2.5 px-2.5">Status</th>
+                    <th className="py-2.5 px-2.5">Penanggung Jawab</th>
+                    <th className="py-2.5 px-2.5">Tenggat</th>
+                    <th className="py-2.5 pl-2.5 pr-4 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border text-sm">
                   {pagedTasks.map((task) => {
                     const overdue = isTaskOverdue(task);
                     return (
-                      <tr key={task.id} className="hover:bg-muted/40">
-                        <td className="py-3 pr-3 max-w-md">
-                          <div className="flex items-start gap-2">
+                      <tr key={task.id} className="transition-colors hover:bg-muted/35">
+                        <td className="py-3 pl-4 pr-3 min-w-[220px] max-w-md">
+                          <div className="flex items-start gap-2.5">
                             {canUpdate && (
                               <button
                                 type="button"
@@ -620,10 +650,10 @@ export const ProductivityPage: React.FC = () => {
                                     task.status === 'completed' ? 'todo' : 'completed',
                                   )
                                 }
-                                className={`mt-0.5 cursor-pointer ${
+                                className={`mt-0.5 transition-colors cursor-pointer ${
                                   task.status === 'completed'
-                                    ? 'text-[#20A88A]'
-                                    : 'text-muted-foreground hover:text-[#20A88A]'
+                                    ? 'text-[#137C66] dark:text-[#20A88A]'
+                                    : 'text-muted-foreground hover:text-[#137C66] dark:hover:text-[#20A88A]'
                                 }`}
                               >
                                 <CheckCircle2 className="h-4 w-4" />
@@ -633,7 +663,7 @@ export const ProductivityPage: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void openTaskDetails(task.id)}
-                                className={`font-semibold text-left hover:text-[#20A88A] cursor-pointer ${
+                                className={`font-semibold text-left hover:text-[#137C66] dark:hover:text-[#20A88A] transition-colors cursor-pointer leading-snug ${
                                   task.status === 'completed'
                                     ? 'line-through text-muted-foreground'
                                     : 'text-foreground'
@@ -669,12 +699,12 @@ export const ProductivityPage: React.FC = () => {
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-2">
+                        <td className="py-3 px-2.5">
                           <Badge variant={PRIORITY_META[task.priority].badge}>
                             {PRIORITY_META[task.priority].label}
                           </Badge>
                         </td>
-                        <td className="py-3 px-2">
+                        <td className="py-3 px-2.5">
                           {canUpdate ? (
                             <Select
                               aria-label={`Ubah status ${task.title}`}
@@ -694,15 +724,15 @@ export const ProductivityPage: React.FC = () => {
                             </Badge>
                           )}
                         </td>
-                        <td className="py-3 px-2 text-xs text-muted-foreground">
+                        <td className="py-3 px-2.5 text-xs text-muted-foreground whitespace-nowrap">
                           {task.assignee_member_id ? memberMap.get(task.assignee_member_id) : '-'}
                         </td>
-                        <td className="py-3 px-2 text-xs">
-                          <span className={overdue ? 'text-red-600 font-bold' : 'text-muted-foreground'}>
+                        <td className="py-3 px-2.5 text-xs whitespace-nowrap tabular-nums">
+                          <span className={overdue ? 'text-destructive font-bold' : 'text-muted-foreground'}>
                             {formatDate(task.due_date, tz)}
                           </span>
                         </td>
-                        <td className="py-3 pl-2 text-right whitespace-nowrap space-x-1">
+                        <td className="py-3 pl-2.5 pr-4 text-right whitespace-nowrap space-x-1">
                           <Button size="sm" variant="ghost" onClick={() => void openTaskDetails(task.id)}>
                             Detail
                           </Button>
@@ -718,7 +748,7 @@ export const ProductivityPage: React.FC = () => {
                               aria-label={`Hapus tugas ${task.title}`}
                               onClick={() => setDeleteTarget(task)}
                             >
-                              <Trash2 className="h-4 w-4 text-red-600" />
+                              <Trash2 className="h-4 w-4 text-destructive" />
                             </Button>
                           )}
                         </td>
@@ -728,12 +758,14 @@ export const ProductivityPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            <PaginationBar
-              page={page}
-              pageSize={pageSize}
-              totalItems={tasks.length}
-              onPageChange={setPage}
-            />
+            <div className="px-4 pb-4">
+              <PaginationBar
+                page={page}
+                pageSize={pageSize}
+                totalItems={tasks.length}
+                onPageChange={setPage}
+              />
+            </div>
           </CardContent>
         </Card>
       )}

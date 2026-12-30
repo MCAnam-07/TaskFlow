@@ -227,48 +227,52 @@ export const ProjectsPage: React.FC = () => {
           {projects.map((p) => {
             const st = PROJECT_STATUS_LABELS[p.status];
             return (
-              <Card key={p.id} className="flex flex-col">
+              <Card key={p.id} className="flex flex-col transition-colors hover:border-foreground/15">
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-2">
-                    <CardTitle className="text-base">{p.name}</CardTitle>
+                    <CardTitle className="text-[15px] leading-snug">{p.name}</CardTitle>
                     <Badge variant={st.variant}>{st.label}</Badge>
                   </div>
                   {p.description && (
-                    <p className="text-xs text-muted-foreground line-clamp-2">{p.description}</p>
+                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                      {p.description}
+                    </p>
                   )}
                 </CardHeader>
                 <CardContent className="flex-1 flex flex-col justify-between space-y-4">
-                  <div className="space-y-3">
+                  <div className="space-y-3.5">
                     {p.target_description && (
-                      <div className="rounded-lg bg-muted/50 p-2.5 text-xs">
-                        <span className="font-bold text-foreground">Target: </span>
+                      <div className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed">
+                        <span className="font-semibold text-foreground">Target: </span>
                         <span className="text-muted-foreground">{p.target_description}</span>
                       </div>
                     )}
 
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs font-semibold">
-                        <span>
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs font-semibold tabular-nums">
+                        <span className="text-foreground/90">
                           Progres ({p.taskStats.completed}/{p.taskStats.eligible} tugas)
                         </span>
-                        <span className="text-[#20A88A]">{p.progress_percent}%</span>
+                        <span className="text-[#137C66] dark:text-[#20A88A] font-bold">
+                          {p.progress_percent}%
+                        </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-muted overflow-hidden">
+                      <div className="h-2 rounded-full bg-muted overflow-hidden">
                         <div
-                          className="h-full bg-[#20A88A] rounded-full transition-all"
+                          className="h-full bg-[#137C66] dark:bg-[#20A88A] rounded-full transition-all duration-300"
                           style={{ width: `${p.progress_percent}%` }}
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-                      <div>Mulai: {formatDate(p.start_date)}</div>
-                      <div>Selesai: {formatDate(p.end_date)}</div>
-                      <div className="flex items-center gap-1">
-                        <Users className="h-3.5 w-3.5" /> {p.memberIds.length} anggota
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
+                      <div>Mulai: <span className="text-foreground/85">{formatDate(p.start_date)}</span></div>
+                      <div>Selesai: <span className="text-foreground/85">{formatDate(p.end_date)}</span></div>
+                      <div className="flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5 shrink-0" /> {p.memberIds.length} anggota
                       </div>
-                      <div>
-                        Anggaran: {p.budget_idr !== null ? formatRupiah(p.budget_idr) : '-'}
+                      <div className="truncate">
+                        Anggaran: <span className="text-foreground/85 font-medium">{p.budget_idr !== null ? formatRupiah(p.budget_idr) : '-'}</span>
                       </div>
                     </div>
                   </div>
@@ -290,7 +294,7 @@ export const ProjectsPage: React.FC = () => {
                           aria-label={`Hapus proyek ${p.name}`}
                           onClick={() => setDeleteTarget(p)}
                         >
-                          <Trash2 className="h-4 w-4 text-red-600" />
+                          <Trash2 className="h-4 w-4 text-destructive" />
                         </Button>
                       )}
                     </div>

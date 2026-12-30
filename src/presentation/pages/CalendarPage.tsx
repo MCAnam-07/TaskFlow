@@ -194,8 +194,8 @@ export const CalendarPage: React.FC = () => {
       />
 
       {/* View Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-card border border-border rounded-xl p-2">
-        <div className="flex flex-wrap gap-1">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-card border border-border rounded-xl p-1.5 shadow-[var(--shadow-card)]">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
           {(
             [
               { key: 'month', label: 'Bulanan' },
@@ -210,10 +210,10 @@ export const CalendarPage: React.FC = () => {
               key={tab.key}
               type="button"
               onClick={() => setView(tab.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 view === tab.key
                   ? 'bg-[#16324F] text-white dark:bg-[#20A88A] dark:text-[#081822]'
-                  : 'text-muted-foreground hover:bg-muted'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
               {tab.label}
@@ -222,14 +222,16 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         {(view === 'month' || view === 'week' || view === 'day') && (
-          <div className="flex items-center gap-2">
-            <Button size="icon" variant="outline" onClick={() => navigateCursor(-1)} aria-label="Sebelumnya">
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="text-xs font-bold min-w-[130px] text-center capitalize">{monthTitle}</span>
-            <Button size="icon" variant="outline" onClick={() => navigateCursor(1)} aria-label="Berikutnya">
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+          <div className="flex items-center justify-between lg:justify-end gap-1.5 pt-2 lg:pt-0 border-t lg:border-t-0 border-border/70 px-1 lg:px-0">
+            <div className="flex items-center gap-1.5">
+              <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => navigateCursor(-1)} aria-label="Sebelumnya">
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-xs font-bold min-w-[120px] text-center capitalize tabular-nums">{monthTitle}</span>
+              <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => navigateCursor(1)} aria-label="Berikutnya">
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
             <Button size="sm" variant="ghost" onClick={() => setCursor(new Date())}>
               Hari Ini
             </Button>
@@ -243,26 +245,41 @@ export const CalendarPage: React.FC = () => {
         <LoadingState message="Memuat kalender..." />
       ) : view === 'month' ? (
         <Card>
-          <CardContent className="p-3">
-            <div className="grid grid-cols-7 text-center text-[11px] font-bold text-muted-foreground pb-2 border-b border-border">
+          <CardContent className="p-2.5 sm:p-3.5">
+            <div className="grid grid-cols-7 text-center text-[11px] font-semibold uppercase tracking-wider text-muted-foreground pb-2 border-b border-border">
               {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((d) => (
                 <div key={d}>{d}</div>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-1 mt-1">
+            <div className="grid grid-cols-7 gap-1 mt-1.5">
               {monthCells.map((cell, idx) => {
-                if (!cell) return <div key={`empty-${idx}`} className="min-h-[82px] rounded-lg bg-muted/20" />;
+                if (!cell) {
+                  return <div key={`empty-${idx}`} className="min-h-[58px] sm:min-h-[88px] rounded-lg bg-muted/25" />;
+                }
                 const dayItems = itemsForDay(cell);
                 const isToday = isoDay(cell) === isoDay(new Date());
+                const isWeekend = cell.getDay() === 0 || cell.getDay() === 6;
                 return (
                   <div
                     key={isoDay(cell)}
-                    className={`min-h-[82px] rounded-lg border p-1.5 text-xs ${
-                      isToday ? 'border-[#20A88A] bg-[#DFF5EF]/30 dark:bg-[#123d35]/40' : 'border-border'
+                    className={`min-h-[58px] sm:min-h-[88px] rounded-lg border p-1 sm:p-1.5 text-xs transition-colors ${
+                      isToday
+                        ? 'border-[#137C66] dark:border-[#20A88A] bg-[#DFF5EF]/45 dark:bg-[#123D35]/45'
+                        : isWeekend
+                          ? 'border-border/80 bg-muted/20'
+                          : 'border-border/80 bg-card'
                     }`}
                   >
-                    <div className={`font-bold text-[11px] mb-1 ${isToday ? 'text-[#20A88A]' : 'text-foreground'}`}>
-                      {cell.getDate()}
+                    <div className="flex items-center justify-between mb-1">
+                      <span
+                        className={`text-[11px] font-bold tabular-nums inline-flex items-center justify-center ${
+                          isToday
+                            ? 'h-5 w-5 rounded-full bg-[#137C66] text-white dark:bg-[#20A88A] dark:text-[#081822]'
+                            : 'text-foreground/90 px-0.5'
+                        }`}
+                      >
+                        {cell.getDate()}
+                      </span>
                     </div>
                     <div className="space-y-0.5">
                       {dayItems.slice(0, 3).map((item) => (
@@ -276,7 +293,7 @@ export const CalendarPage: React.FC = () => {
                         </div>
                       ))}
                       {dayItems.length > 3 && (
-                        <div className="text-[10px] text-muted-foreground font-semibold">
+                        <div className="text-[10px] text-muted-foreground font-semibold tabular-nums">
                           +{dayItems.length - 3} lagi
                         </div>
                       )}
@@ -291,10 +308,11 @@ export const CalendarPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
           {weekDays.map((d) => {
             const list = itemsForDay(d);
+            const isToday = isoDay(d) === isoDay(new Date());
             return (
-              <Card key={isoDay(d)}>
+              <Card key={isoDay(d)} className={isToday ? 'border-[#137C66] dark:border-[#20A88A]' : undefined}>
                 <CardContent className="p-3 space-y-2">
-                  <p className="text-xs font-bold border-b border-border pb-1.5">
+                  <p className={`text-xs font-bold border-b border-border pb-1.5 tabular-nums ${isToday ? 'text-[#137C66] dark:text-[#20A88A]' : ''}`}>
                     {new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: '2-digit', month: 'short' }).format(d)}
                   </p>
                   {list.length === 0 ? (
@@ -318,126 +336,135 @@ export const CalendarPage: React.FC = () => {
       ) : view === 'day' ? (
         <Card>
           <CardContent className="p-4 space-y-3">
-            <h3 className="text-sm font-bold">
+            <h3 className="text-sm font-bold tabular-nums">
               Jadwal {formatDate(cursor.toISOString(), tz)}
             </h3>
             {itemsForDay(cursor).length === 0 ? (
               <p className="text-xs text-muted-foreground py-6 text-center">Tidak ada kegiatan pada tanggal ini.</p>
             ) : (
-              itemsForDay(cursor).map((item) => (
-                <div key={item.id} className="rounded-lg border border-border p-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold">{item.title}</p>
-                    <p className="text-xs text-muted-foreground">{item.meta}</p>
+              <div className="divide-y divide-border">
+                {itemsForDay(cursor).map((item) => (
+                  <div key={item.id} className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold truncate">{item.title}</p>
+                      <p className="text-xs text-muted-foreground">{item.meta}</p>
+                    </div>
+                    <Badge variant="navy">{item.sourceType}</Badge>
                   </div>
-                  <Badge variant="navy">{item.sourceType}</Badge>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       ) : view === 'agenda' ? (
         <Card>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="p-4">
             {feed.length === 0 ? (
               <EmptyState
+                variant="inline"
                 icon={<CalendarIcon className="h-6 w-6" />}
                 title="Agenda masih kosong"
                 description="Tambahkan kegiatan usaha atau buat tugas dengan tenggat waktu."
               />
             ) : (
-              feed.map((item) => (
-                <div key={item.id} className="rounded-lg border border-border p-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold truncate">{item.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDateTime(item.startAt, tz)} • {item.meta}
-                    </p>
+              <div className="divide-y divide-border">
+                {feed.map((item) => (
+                  <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold truncate">{item.title}</p>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        {formatDateTime(item.startAt, tz)} • {item.meta}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge variant="teal">{item.sourceType}</Badge>
+                      {canWrite && item.sourceType === 'event' && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label="Hapus kegiatan"
+                          onClick={async () => {
+                            const ctx = getAuthContext();
+                            if (!container || !ctx) return;
+                            await container.calendar.deleteEvent(ctx, item.linkedId);
+                            bumpRevision();
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Badge variant="teal">{item.sourceType}</Badge>
-                    {canWrite && item.sourceType === 'event' && (
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label="Hapus kegiatan"
-                        onClick={async () => {
-                          const ctx = getAuthContext();
-                          if (!container || !ctx) return;
-                          await container.calendar.deleteEvent(ctx, item.linkedId);
-                          bumpRevision();
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4 text-red-600" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       ) : view === 'reminders' ? (
         <Card>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="p-4">
             {reminders.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">Belum ada pengingat.</p>
             ) : (
-              reminders.map((r) => (
-                <div key={r.id} className="rounded-lg border border-border p-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold">{r.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDateTime(r.remind_at, tz)} — {r.message}
-                    </p>
+              <div className="divide-y divide-border">
+                {reminders.map((r) => (
+                  <div key={r.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold">{r.title}</p>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        {formatDateTime(r.remind_at, tz)} — {r.message}
+                      </p>
+                    </div>
+                    {r.is_dismissed ? (
+                      <Badge variant="neutral">Selesai</Badge>
+                    ) : (
+                      canWrite && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            const ctx = getAuthContext();
+                            if (!container || !ctx) return;
+                            await container.calendar.dismissReminder(ctx, r.id);
+                            bumpRevision();
+                          }}
+                        >
+                          Tandai Dibaca
+                        </Button>
+                      )
+                    )}
                   </div>
-                  {r.is_dismissed ? (
-                    <Badge variant="neutral">Selesai</Badge>
-                  ) : (
-                    canWrite && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={async () => {
-                          const ctx = getAuthContext();
-                          if (!container || !ctx) return;
-                          await container.calendar.dismissReminder(ctx, r.id);
-                          bumpRevision();
-                        }}
-                      >
-                        Tandai Dibaca
-                      </Button>
-                    )
-                  )}
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="p-4">
             {recurring.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">
                 Belum ada jadwal tugas berulang aktif. Buat tugas berulang di modul Produktivitas.
               </p>
             ) : (
-              recurring.map((rc) => (
-                <div key={rc.id} className="rounded-lg border border-border p-3 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-bold flex items-center gap-1.5">
-                      <Repeat className="h-4 w-4 text-[#20A88A]" /> {rc.name}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Frekuensi: {rc.frequency} (setiap {rc.interval_value}) • Berikutnya:{' '}
-                      {formatDateTime(rc.next_run_at, tz)}
-                    </p>
+              <div className="divide-y divide-border">
+                {recurring.map((rc) => (
+                  <div key={rc.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold flex items-center gap-1.5">
+                        <Repeat className="h-4 w-4 text-[#137C66] dark:text-[#20A88A] shrink-0" /> {rc.name}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        Frekuensi: {rc.frequency} (setiap {rc.interval_value}) • Berikutnya:{' '}
+                        {formatDateTime(rc.next_run_at, tz)}
+                      </p>
+                    </div>
+                    <Badge variant={rc.is_active ? 'teal' : 'neutral'}>
+                      {rc.is_active ? 'Aktif' : 'Selesai'}
+                    </Badge>
                   </div>
-                  <Badge variant={rc.is_active ? 'teal' : 'neutral'}>
-                    {rc.is_active ? 'Aktif' : 'Selesai'}
-                  </Badge>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>

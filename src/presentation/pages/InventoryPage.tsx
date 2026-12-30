@@ -206,43 +206,43 @@ export const InventoryPage: React.FC = () => {
             action={canWrite ? <Button variant="accent" onClick={() => setProdModalOpen(true)}>+ Tambah Produk</Button> : undefined}
           />
         ) : (
-          <Card>
-            <CardContent className="p-4 overflow-x-auto">
+          <Card className="overflow-hidden">
+            <CardContent className="p-0 overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-border text-muted-foreground">
-                    <th className="py-2 pr-3">SKU</th>
-                    <th className="py-2 px-2">Produk</th>
-                    <th className="py-2 px-2">Stok / Min</th>
-                    <th className="py-2 px-2">Harga Beli</th>
-                    <th className="py-2 px-2">Harga Jual</th>
-                    <th className="py-2 px-2">Kondisi</th>
-                    <th className="py-2 pl-2 text-right">Aksi</th>
+                  <tr className="bg-muted/45 border-b border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">SKU</th>
+                    <th className="py-2.5 px-2.5 min-w-[160px]">Produk</th>
+                    <th className="py-2.5 px-2.5 whitespace-nowrap">Stok / Min</th>
+                    <th className="py-2.5 px-2.5 whitespace-nowrap">Harga Beli</th>
+                    <th className="py-2.5 px-2.5 whitespace-nowrap">Harga Jual</th>
+                    <th className="py-2.5 px-2.5 whitespace-nowrap">Kondisi</th>
+                    <th className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-border tabular-nums">
                   {products.map((p) => {
                     const isLow = p.stock_qty <= p.min_stock_qty;
                     return (
-                      <tr key={p.id}>
-                        <td className="py-2.5 pr-3 font-mono font-bold">{p.sku}</td>
-                        <td className="py-2.5 px-2">
+                      <tr key={p.id} className="transition-colors hover:bg-muted/35">
+                        <td className="py-2.5 pl-4 pr-3 font-mono font-bold whitespace-nowrap">{p.sku}</td>
+                        <td className="py-2.5 px-2.5">
                           <p className="font-bold text-foreground">{p.name}</p>
                           <p className="text-[11px] text-muted-foreground">
                             {p.category_id ? catMap.get(p.category_id) : 'Umum'}
                           </p>
                         </td>
-                        <td className="py-2.5 px-2 font-semibold">
+                        <td className="py-2.5 px-2.5 font-semibold whitespace-nowrap">
                           {p.stock_qty} / {p.min_stock_qty} {p.unit}
                         </td>
-                        <td className="py-2.5 px-2">{formatRupiah(p.cost_price_idr)}</td>
-                        <td className="py-2.5 px-2 font-semibold">{formatRupiah(p.sell_price_idr)}</td>
-                        <td className="py-2.5 px-2">
+                        <td className="py-2.5 px-2.5 whitespace-nowrap text-muted-foreground">{formatRupiah(p.cost_price_idr)}</td>
+                        <td className="py-2.5 px-2.5 font-semibold whitespace-nowrap">{formatRupiah(p.sell_price_idr)}</td>
+                        <td className="py-2.5 px-2.5">
                           <Badge variant={p.stock_qty <= 0 ? 'destructive' : isLow ? 'amber' : 'teal'}>
                             {p.stock_qty <= 0 ? 'Habis' : isLow ? 'Menipis' : 'Aman'}
                           </Badge>
                         </td>
-                        <td className="py-2.5 pl-2 text-right space-x-1 whitespace-nowrap">
+                        <td className="py-2.5 pl-2.5 pr-4 text-right space-x-1 whitespace-nowrap">
                           {canWrite && (
                             <Button
                               size="sm"
@@ -280,56 +280,58 @@ export const InventoryPage: React.FC = () => {
         )
       ) : tab === 'alerts' ? (
         <Card>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="p-4">
             {alerts.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">
                 Seluruh stok berada di atas batas minimum.
               </p>
             ) : (
-              alerts.map((a) => (
-                <div key={a.id} className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/30 p-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <AlertTriangle className="h-4 w-4 text-amber-600" />
-                    <div>
-                      <p className="text-xs font-bold">{a.product_name}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        Stok saat ini: {a.current_qty} (Minimum: {a.min_stock_qty})
-                      </p>
+              <div className="divide-y divide-border">
+                {alerts.map((a) => (
+                  <div key={a.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-[#F4B942] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{a.product_name}</p>
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          Stok saat ini: {a.current_qty} (Minimum: {a.min_stock_qty})
+                        </p>
+                      </div>
                     </div>
+                    <Badge variant={a.severity === 'critical' ? 'destructive' : 'amber'}>
+                      {a.severity === 'critical' ? 'Stok Habis' : 'Perlu Restock'}
+                    </Badge>
                   </div>
-                  <Badge variant={a.severity === 'critical' ? 'destructive' : 'amber'}>
-                    {a.severity === 'critical' ? 'Stok Habis' : 'Perlu Restock'}
-                  </Badge>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       ) : (
-        <Card>
-          <CardContent className="p-4 overflow-x-auto">
+        <Card className="overflow-hidden">
+          <CardContent className="p-0 overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-border text-muted-foreground">
-                  <th className="py-2 pr-3">Waktu</th>
-                  <th className="py-2 px-2">Produk</th>
-                  <th className="py-2 px-2">Jenis</th>
-                  <th className="py-2 px-2">Perubahan</th>
-                  <th className="py-2 px-2">Referensi</th>
-                  <th className="py-2 pl-2">Catatan</th>
+                <tr className="bg-muted/45 border-b border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">Produk</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">Jenis</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">Perubahan</th>
+                  <th className="py-2.5 px-2.5 whitespace-nowrap">Referensi</th>
+                  <th className="py-2.5 pl-2.5 pr-4 whitespace-nowrap">Catatan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="divide-y divide-border tabular-nums">
                 {movements.map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-2 pr-3 whitespace-nowrap text-muted-foreground">{formatDateTime(m.movement_at, tz)}</td>
-                    <td className="py-2 px-2 font-semibold">{productMap.get(m.product_id)?.name ?? m.product_id}</td>
-                    <td className="py-2 px-2"><Badge variant="neutral">{m.movement_type}</Badge></td>
-                    <td className="py-2 px-2 font-bold">
+                  <tr key={m.id} className="transition-colors hover:bg-muted/35">
+                    <td className="py-2.5 pl-4 pr-3 whitespace-nowrap text-muted-foreground">{formatDateTime(m.movement_at, tz)}</td>
+                    <td className="py-2.5 px-2.5 font-semibold">{productMap.get(m.product_id)?.name ?? m.product_id}</td>
+                    <td className="py-2.5 px-2.5"><Badge variant="neutral">{m.movement_type}</Badge></td>
+                    <td className="py-2.5 px-2.5 font-bold whitespace-nowrap">
                       {m.stock_before} → {m.stock_after} ({m.quantity_delta >= 0 ? `+${m.quantity_delta}` : m.quantity_delta})
                     </td>
-                    <td className="py-2 px-2 font-mono">{m.reference_type}: {m.reference_id}</td>
-                    <td className="py-2 pl-2 text-muted-foreground">{m.notes}</td>
+                    <td className="py-2.5 px-2.5 font-mono whitespace-nowrap">{m.reference_type}: {m.reference_id}</td>
+                    <td className="py-2.5 pl-2.5 pr-4 text-muted-foreground">{m.notes}</td>
                   </tr>
                 ))}
               </tbody>

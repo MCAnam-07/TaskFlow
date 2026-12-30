@@ -142,18 +142,20 @@ export const ReportsPage: React.FC = () => {
       />
 
       <Card>
-        <CardContent className="p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <Select
-            aria-label="Pilih jenis laporan"
-            value={reportType}
-            onChange={(e) => setReportType(e.target.value as ReportType)}
-          >
-            {REPORT_CATALOG.map((r) => (
-              <option key={r.type} value={r.type}>
-                {r.label}
-              </option>
-            ))}
-          </Select>
+        <CardContent className="p-3 grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="col-span-2 lg:col-span-1">
+            <Select
+              aria-label="Pilih jenis laporan"
+              value={reportType}
+              onChange={(e) => setReportType(e.target.value as ReportType)}
+            >
+              {REPORT_CATALOG.map((r) => (
+                <option key={r.type} value={r.type}>
+                  {r.label}
+                </option>
+              ))}
+            </Select>
+          </div>
           <Select
             aria-label="Periode laporan"
             value={period}
@@ -164,14 +166,16 @@ export const ReportsPage: React.FC = () => {
             <option value="week">7 Hari Terakhir</option>
             <option value="month">Bulan Ini</option>
           </Select>
-          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <Select aria-label="Filter proyek laporan" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="all">Semua Proyek</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
-          <Select value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            <option value="all">Semua Anggota</option>
-            {members.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
-          </Select>
+          <div className="col-span-2 lg:col-span-1">
+            <Select aria-label="Filter anggota laporan" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
+              <option value="all">Semua Anggota</option>
+              {members.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
+            </Select>
+          </div>
         </CardContent>
       </Card>
 
@@ -181,52 +185,74 @@ export const ReportsPage: React.FC = () => {
         <LoadingState message="Menyusun laporan dari data lokal..." />
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             {report.summary.map((s, idx) => (
               <StatCard key={idx} label={s.label} value={s.value} tone={idx % 2 === 0 ? 'navy' : 'teal'} />
             ))}
           </div>
 
-          <Card>
+          <Card className="overflow-hidden">
             <CardHeader>
               <CardTitle>{report.title}</CardTitle>
-              <p className="text-xs text-muted-foreground">{report.subtitle}</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{report.subtitle}</p>
             </CardHeader>
-            <CardContent className="overflow-x-auto">
+            <CardContent className="p-0">
               {report.rows.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-8">
+                <p className="text-xs text-muted-foreground text-center py-8 px-4">
                   Tidak ada baris data pada filter periode ini.
                 </p>
               ) : (
                 <>
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-border text-muted-foreground">
-                        {report.columns.map((c) => (
-                          <th key={c.key} className="py-2 px-2">
-                            {c.label}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {pagedRows.map((row, rIdx) => (
-                        <tr key={rIdx} className="hover:bg-muted/40">
-                          {report.columns.map((c) => (
-                            <td key={c.key} className="py-2.5 px-2">
-                              {String(row[c.key] ?? '-')}
-                            </td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-muted/45 border-y border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          {report.columns.map((c, idx) => (
+                            <th
+                              key={c.key}
+                              className={`py-2.5 whitespace-nowrap ${
+                                idx === 0
+                                  ? 'pl-4 pr-3'
+                                  : idx === report.columns.length - 1
+                                    ? 'pl-2.5 pr-4'
+                                    : 'px-2.5'
+                              }`}
+                            >
+                              {c.label}
+                            </th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <PaginationBar
-                    page={page}
-                    pageSize={pageSize}
-                    totalItems={report.rows.length}
-                    onPageChange={setPage}
-                  />
+                      </thead>
+                      <tbody className="divide-y divide-border tabular-nums">
+                        {pagedRows.map((row, rIdx) => (
+                          <tr key={rIdx} className="transition-colors hover:bg-muted/35">
+                            {report.columns.map((c, idx) => (
+                              <td
+                                key={c.key}
+                                className={`py-2.5 whitespace-nowrap ${
+                                  idx === 0
+                                    ? 'pl-4 pr-3 font-medium text-foreground'
+                                    : idx === report.columns.length - 1
+                                      ? 'pl-2.5 pr-4'
+                                      : 'px-2.5 text-muted-foreground'
+                                }`}
+                              >
+                                {String(row[c.key] ?? '-')}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="px-4 pb-4">
+                    <PaginationBar
+                      page={page}
+                      pageSize={pageSize}
+                      totalItems={report.rows.length}
+                      onPageChange={setPage}
+                    />
+                  </div>
                 </>
               )}
             </CardContent>

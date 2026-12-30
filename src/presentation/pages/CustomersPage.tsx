@@ -175,22 +175,29 @@ export const CustomersPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {customers.map((c) => (
-            <Card key={c.id}>
+            <Card key={c.id} className="transition-colors hover:border-foreground/15">
               <CardContent className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-sm text-foreground">{c.name}</p>
-                    <p className="text-xs text-muted-foreground">{c.phone || '-'} • {c.email || '-'}</p>
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="h-9 w-9 rounded-lg bg-[#16324F] dark:bg-[#1F446B] text-white flex items-center justify-center font-bold text-xs shrink-0">
+                      {c.name.slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-foreground truncate">{c.name}</p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {c.phone || '-'} • {c.email || '-'}
+                      </p>
+                    </div>
                   </div>
-                  <Badge variant={c.segment === 'vip' ? 'amber' : c.segment === 'reseller' ? 'teal' : 'neutral'}>
+                  <Badge variant={c.segment === 'vip' ? 'amber' : c.segment === 'reseller' ? 'teal' : 'neutral'} className="shrink-0">
                     {c.segment.toUpperCase()}
                   </Badge>
                 </div>
-                {c.address && <p className="text-xs text-muted-foreground">{c.address}</p>}
-                {c.notes && <p className="text-xs text-foreground/80 bg-muted/40 rounded-lg p-2">{c.notes}</p>}
-                <div className="flex items-center justify-between pt-2 border-t border-border">
+                {c.address && <p className="text-xs text-muted-foreground leading-relaxed">{c.address}</p>}
+                {c.notes && <p className="text-xs text-foreground/85 bg-muted/45 rounded-lg px-2.5 py-2 leading-relaxed">{c.notes}</p>}
+                <div className="flex items-center justify-between pt-2.5 border-t border-border">
                   <Button size="sm" variant="secondary" onClick={() => void openDetail(c.id)}>
-                    <MessageCircle className="h-3.5 w-3.5" /> Interaksi & Follow-up
+                    <MessageCircle className="h-3.5 w-3.5" /> Interaksi &amp; Follow-up
                   </Button>
                   {canWrite && (
                     <Button
@@ -199,7 +206,7 @@ export const CustomersPage: React.FC = () => {
                       aria-label={`Hapus ${c.name}`}
                       onClick={() => setDeleteTarget(c)}
                     >
-                      <Trash2 className="h-4 w-4 text-red-600" />
+                      <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   )}
                 </div>

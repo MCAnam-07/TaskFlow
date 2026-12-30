@@ -276,14 +276,32 @@ export const AutomationPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {rules.map((r) => (
-              <Card key={r.rule.id}>
+              <Card
+                key={r.rule.id}
+                className={`transition-colors ${
+                  r.rule.is_active
+                    ? 'hover:border-foreground/15'
+                    : 'bg-card/75 opacity-85 hover:opacity-100'
+                }`}
+              >
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <CardTitle className="text-sm flex items-center gap-1.5">
-                        <Zap className="h-4 w-4 text-[#20A88A]" /> {r.rule.name}
+                    <div className="min-w-0">
+                      <CardTitle className="text-sm flex items-center gap-2">
+                        <span
+                          className={`h-6 w-6 rounded-md inline-flex items-center justify-center shrink-0 ${
+                            r.rule.is_active
+                              ? 'bg-[#DFF5EF] text-[#137C66] dark:bg-[#123D35] dark:text-[#6EE7CB]'
+                              : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          <Zap className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="truncate">{r.rule.name}</span>
                       </CardTitle>
-                      <p className="text-xs text-muted-foreground mt-1">{r.rule.description}</p>
+                      <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
+                        {r.rule.description}
+                      </p>
                     </div>
                     {canManage && (
                       <Switch
@@ -325,15 +343,15 @@ export const AutomationPage: React.FC = () => {
                       </Badge>
                     ))}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
                     <span>
-                      Dijalankan: <strong>{r.rule.execution_count}x</strong> • Maks retry: {r.rule.max_retries}
+                      Dijalankan: <strong className="text-foreground">{r.rule.execution_count}x</strong> • Maks retry: {r.rule.max_retries}
                     </span>
                     <span>
                       Terakhir: {r.rule.last_executed_at ? formatDateTime(r.rule.last_executed_at, tz) : 'Belum pernah'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-border">
                     <div className="flex gap-1.5">
                       {canExecute && (
                         <>
@@ -361,7 +379,7 @@ export const AutomationPage: React.FC = () => {
                         aria-label={`Hapus aturan ${r.rule.name}`}
                         onClick={() => setDeleteTarget(r)}
                       >
-                        <Trash2 className="h-4 w-4 text-red-600" />
+                        <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     )}
                   </div>
@@ -373,10 +391,10 @@ export const AutomationPage: React.FC = () => {
       ) : tab === 'templates' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {DEFAULT_AUTOMATION_TEMPLATES.map((tpl) => (
-            <Card key={tpl.templateKey} className="flex flex-col justify-between">
+            <Card key={tpl.templateKey} className="flex flex-col justify-between transition-colors hover:border-foreground/15">
               <CardHeader>
                 <CardTitle className="text-sm">{tpl.name}</CardTitle>
-                <p className="text-xs text-muted-foreground">{tpl.description}</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">{tpl.description}</p>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="flex flex-wrap gap-1.5">
@@ -417,8 +435,8 @@ export const AutomationPage: React.FC = () => {
           ))}
         </div>
       ) : (
-        <Card>
-          <CardContent className="p-4">
+        <Card className="overflow-hidden">
+          <CardContent className="p-0">
             {logs.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-8">
                 Belum ada riwayat eksekusi otomatisasi.
@@ -427,24 +445,24 @@ export const AutomationPage: React.FC = () => {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="border-b border-border text-muted-foreground">
-                      <th className="py-2 pr-3">Waktu</th>
-                      <th className="py-2 px-2">Aturan</th>
-                      <th className="py-2 px-2">Trigger</th>
-                      <th className="py-2 px-2">Status</th>
-                      <th className="py-2 px-2">Percobaan</th>
-                      <th className="py-2 pl-2">Ringkasan Hasil</th>
+                    <tr className="bg-muted/45 border-b border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">Waktu</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Aturan</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Trigger</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Status</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Percobaan</th>
+                      <th className="py-2.5 pl-2.5 pr-4 whitespace-nowrap">Ringkasan Hasil</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border">
+                  <tbody className="divide-y divide-border tabular-nums">
                     {logs.map((l) => (
-                      <tr key={l.id}>
-                        <td className="py-2.5 pr-3 whitespace-nowrap text-muted-foreground">
+                      <tr key={l.id} className="transition-colors hover:bg-muted/35">
+                        <td className="py-2.5 pl-4 pr-3 whitespace-nowrap text-muted-foreground">
                           {formatDateTime(l.executed_at, tz)}
                         </td>
-                        <td className="py-2.5 px-2 font-semibold">{l.rule_name}</td>
-                        <td className="py-2.5 px-2">{TRIGGER_LABELS[l.trigger_type] ?? l.trigger_type}</td>
-                        <td className="py-2.5 px-2">
+                        <td className="py-2.5 px-2.5 font-semibold text-foreground">{l.rule_name}</td>
+                        <td className="py-2.5 px-2.5 whitespace-nowrap">{TRIGGER_LABELS[l.trigger_type] ?? l.trigger_type}</td>
+                        <td className="py-2.5 px-2.5">
                           <Badge
                             variant={
                               l.status === 'success'
@@ -459,8 +477,8 @@ export const AutomationPage: React.FC = () => {
                             {l.status}
                           </Badge>
                         </td>
-                        <td className="py-2.5 px-2">{l.attempts}</td>
-                        <td className="py-2.5 pl-2 text-muted-foreground max-w-md truncate">
+                        <td className="py-2.5 px-2.5">{l.attempts}</td>
+                        <td className="py-2.5 pl-2.5 pr-4 text-muted-foreground max-w-md truncate">
                           {l.error_message || l.result_summary}
                         </td>
                       </tr>

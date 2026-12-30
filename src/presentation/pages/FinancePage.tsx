@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Info, Plus, Trash2, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Info, Plus, Trash2, TrendingUp, Wallet } from 'lucide-react';
 import * as React from 'react';
 import type { SimpleCashflowSummary } from '@/application/services/finance.service';
 import type { CashAccount, ExpenseCategory, FinancialTransaction } from '@/domain/entities/types';
@@ -159,7 +159,7 @@ export const FinancePage: React.FC = () => {
               aria-label="Pilih bulan laporan keuangan"
               value={periodMonth}
               onChange={(e) => setPeriodMonth(e.target.value)}
-              className="w-40"
+              className="w-[188px] h-8 sm:h-8 text-xs tabular-nums"
             />
             {canWrite && (
               <>
@@ -179,8 +179,8 @@ export const FinancePage: React.FC = () => {
       />
 
       {/* Explicit Separation Notice (Section 10) */}
-      <div className="rounded-xl border border-[#20A88A]/30 bg-[#DFF5EF]/60 dark:bg-[#123d35]/40 p-3.5 flex items-start gap-2.5 text-xs">
-        <Info className="h-4 w-4 text-[#20A88A] shrink-0 mt-0.5" />
+      <div className="rounded-xl border border-[#20A88A]/30 bg-[#DFF5EF]/60 dark:bg-[#123d35]/40 p-3.5 flex items-start gap-2.5 text-xs leading-relaxed">
+        <Info className="h-4 w-4 text-[#137C66] dark:text-[#20A88A] shrink-0 mt-0.5" />
         <p className="text-foreground/90">
           <strong>Catatan Ruang Lingkup:</strong> Modul ini adalah pencatatan arus kas dan anggaran
           operasional sederhana (bukan sistem akuntansi pembukuan double-entry/neraca lengkap). Seluruh
@@ -195,12 +195,13 @@ export const FinancePage: React.FC = () => {
       ) : (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <StatCard label="Total Saldo Kas" value={formatRupiah(summary.totalBalanceIdr)} icon={<Wallet className="h-5 w-5" />} tone="navy" />
-            <StatCard label="Pemasukan Bulan Ini" value={formatRupiah(summary.totalIncomeIdr)} icon={<ArrowDownLeft className="h-5 w-5" />} tone="teal" />
-            <StatCard label="Pengeluaran Bulan Ini" value={formatRupiah(summary.totalExpenseIdr)} icon={<ArrowUpRight className="h-5 w-5" />} tone="amber" />
+            <StatCard label="Total Saldo Kas" value={formatRupiah(summary.totalBalanceIdr)} icon={<Wallet className="h-4 w-4" />} tone="navy" />
+            <StatCard label="Pemasukan Bulan Ini" value={formatRupiah(summary.totalIncomeIdr)} icon={<ArrowDownLeft className="h-4 w-4" />} tone="teal" />
+            <StatCard label="Pengeluaran Bulan Ini" value={formatRupiah(summary.totalExpenseIdr)} icon={<ArrowUpRight className="h-4 w-4" />} tone="amber" />
             <StatCard
               label="Arus Kas Bersih"
               value={formatRupiah(summary.netCashflowIdr)}
+              icon={<TrendingUp className="h-4 w-4" />}
               tone={summary.netCashflowIdr >= 0 ? 'teal' : 'danger'}
             />
           </div>
@@ -208,42 +209,44 @@ export const FinancePage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Cash Accounts */}
             <Card>
-              <CardHeader><CardTitle className="text-sm">Akun Kas & Bank</CardTitle></CardHeader>
-              <CardContent className="space-y-2.5">
-                {accounts.map((acc) => (
-                  <div key={acc.id} className="rounded-lg border border-border p-3 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-bold">{acc.name}</p>
-                      <p className="text-muted-foreground uppercase text-[10px]">{acc.account_type}</p>
+              <CardHeader><CardTitle>Akun Kas &amp; Bank</CardTitle></CardHeader>
+              <CardContent>
+                <div className="divide-y divide-border">
+                  {accounts.map((acc) => (
+                    <div key={acc.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-foreground truncate">{acc.name}</p>
+                        <p className="text-muted-foreground uppercase text-[10px] tracking-wider mt-0.5">{acc.account_type}</p>
+                      </div>
+                      <span className="font-bold tabular-nums text-[#16324F] dark:text-[#6ee7cb] shrink-0">
+                        {formatRupiah(acc.current_balance_idr)}
+                      </span>
                     </div>
-                    <span className="font-bold text-[#16324F] dark:text-[#6ee7cb]">
-                      {formatRupiah(acc.current_balance_idr)}
-                    </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </CardContent>
             </Card>
 
             {/* Budgets */}
             <Card className="lg:col-span-2">
-              <CardHeader><CardTitle className="text-sm">Pemantauan Anggaran ({periodMonth})</CardTitle></CardHeader>
-              <CardContent className="space-y-3">
+              <CardHeader><CardTitle className="tabular-nums">Pemantauan Anggaran ({periodMonth})</CardTitle></CardHeader>
+              <CardContent className="space-y-3.5">
                 {summary.budgetUsage.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">
+                  <p className="text-xs text-muted-foreground py-6 text-center">
                     Belum ada anggaran untuk bulan {periodMonth}.
                   </p>
                 ) : (
                   summary.budgetUsage.map((b) => (
-                    <div key={b.budget.id} className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="font-bold">{b.budget.name}</span>
-                        <span>
-                          {formatRupiah(b.spentIdr)} / {formatRupiah(b.budget.limit_idr)} ({b.usagePercent}%)
+                    <div key={b.budget.id} className="space-y-1.5">
+                      <div className="flex flex-wrap justify-between gap-2 text-xs tabular-nums">
+                        <span className="font-bold text-foreground">{b.budget.name}</span>
+                        <span className="text-muted-foreground">
+                          <strong className="text-foreground">{formatRupiah(b.spentIdr)}</strong> / {formatRupiah(b.budget.limit_idr)} ({b.usagePercent}%)
                         </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-muted overflow-hidden">
+                      <div className="h-2 rounded-full bg-muted overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${b.usagePercent > 100 ? 'bg-red-600' : 'bg-[#20A88A]'}`}
+                          className={`h-full rounded-full transition-all duration-300 ${b.usagePercent > 100 ? 'bg-destructive' : 'bg-[#137C66] dark:bg-[#20A88A]'}`}
                           style={{ width: `${Math.min(100, b.usagePercent)}%` }}
                         />
                       </div>
@@ -255,50 +258,52 @@ export const FinancePage: React.FC = () => {
           </div>
 
           {/* Transactions Table */}
-          <Card>
-            <CardHeader><CardTitle className="text-sm">Daftar Transaksi ({periodMonth})</CardTitle></CardHeader>
-            <CardContent className="overflow-x-auto">
+          <Card className="overflow-hidden">
+            <CardHeader><CardTitle className="tabular-nums">Daftar Transaksi ({periodMonth})</CardTitle></CardHeader>
+            <CardContent className="p-0">
               {transactions.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-6">Belum ada transaksi pada bulan ini.</p>
+                <p className="text-xs text-muted-foreground text-center py-8 px-4">Belum ada transaksi pada bulan ini.</p>
               ) : (
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-border text-muted-foreground">
-                      <th className="py-2 pr-3">Tanggal</th>
-                      <th className="py-2 px-2">Jenis</th>
-                      <th className="py-2 px-2">Kategori</th>
-                      <th className="py-2 px-2">Akun Kas</th>
-                      <th className="py-2 px-2">Keterangan</th>
-                      <th className="py-2 px-2 text-right">Nominal</th>
-                      <th className="py-2 pl-2 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {transactions.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="py-2.5 pr-3 whitespace-nowrap">{formatDate(tx.tx_date)}</td>
-                        <td className="py-2.5 px-2">
-                          <Badge variant={tx.tx_type === 'income' ? 'teal' : 'amber'}>
-                            {tx.tx_type === 'income' ? 'Masuk' : 'Keluar'}
-                          </Badge>
-                        </td>
-                        <td className="py-2.5 px-2 font-semibold">{tx.category_name}</td>
-                        <td className="py-2.5 px-2 text-muted-foreground">{accountMap.get(tx.cash_account_id) ?? '-'}</td>
-                        <td className="py-2.5 px-2 text-muted-foreground">{tx.description || '-'}</td>
-                        <td className={`py-2.5 px-2 text-right font-bold ${tx.tx_type === 'income' ? 'text-[#20A88A]' : 'text-red-600'}`}>
-                          {tx.tx_type === 'income' ? '+' : '-'}{formatRupiah(tx.amount_idr)}
-                        </td>
-                        <td className="py-2.5 pl-2 text-right">
-                          {canWrite && (
-                            <Button size="icon" variant="ghost" aria-label="Batalkan transaksi" onClick={() => setDeleteTx(tx)}>
-                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                            </Button>
-                          )}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-muted/45 border-y border-border text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">Tanggal</th>
+                        <th className="py-2.5 px-2.5 whitespace-nowrap">Jenis</th>
+                        <th className="py-2.5 px-2.5 whitespace-nowrap">Kategori</th>
+                        <th className="py-2.5 px-2.5 whitespace-nowrap">Akun Kas</th>
+                        <th className="py-2.5 px-2.5 min-w-[160px]">Keterangan</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Nominal</th>
+                        <th className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">Aksi</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-border tabular-nums">
+                      {transactions.map((tx) => (
+                        <tr key={tx.id} className="transition-colors hover:bg-muted/35">
+                          <td className="py-2.5 pl-4 pr-3 whitespace-nowrap text-muted-foreground">{formatDate(tx.tx_date)}</td>
+                          <td className="py-2.5 px-2.5">
+                            <Badge variant={tx.tx_type === 'income' ? 'teal' : 'amber'}>
+                              {tx.tx_type === 'income' ? 'Masuk' : 'Keluar'}
+                            </Badge>
+                          </td>
+                          <td className="py-2.5 px-2.5 font-semibold text-foreground">{tx.category_name}</td>
+                          <td className="py-2.5 px-2.5 text-muted-foreground whitespace-nowrap">{accountMap.get(tx.cash_account_id) ?? '-'}</td>
+                          <td className="py-2.5 px-2.5 text-muted-foreground">{tx.description || '-'}</td>
+                          <td className={`py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${tx.tx_type === 'income' ? 'text-[#137C66] dark:text-[#20A88A]' : 'text-destructive'}`}>
+                            {tx.tx_type === 'income' ? '+' : '-'}{formatRupiah(tx.amount_idr)}
+                          </td>
+                          <td className="py-2.5 pl-2.5 pr-4 text-right">
+                            {canWrite && (
+                              <Button size="icon" variant="ghost" aria-label="Batalkan transaksi" onClick={() => setDeleteTx(tx)}>
+                                <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </CardContent>
           </Card>

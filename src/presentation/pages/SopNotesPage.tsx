@@ -199,53 +199,75 @@ export const SopNotesPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {sops.map(({ document: doc, steps }) => {
               const checkedCount = steps.filter((s) => s.is_checked).length;
+              const pct = steps.length > 0 ? Math.round((checkedCount / steps.length) * 100) : 0;
               return (
-                <Card key={doc.id}>
+                <Card key={doc.id} className="flex flex-col transition-colors hover:border-foreground/15">
                   <CardHeader className="pb-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2 mb-1">
-                          <Badge variant="navy">{doc.code}</Badge>
-                          <Badge variant="teal">v{doc.doc_version}</Badge>
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                          <Badge variant="navy" className="font-mono">{doc.code}</Badge>
+                          <Badge variant="teal" className="tabular-nums">v{doc.doc_version}</Badge>
                           <Badge variant="neutral">{doc.category}</Badge>
                         </div>
-                        <CardTitle className="text-base">{doc.title}</CardTitle>
-                        <p className="text-xs text-muted-foreground mt-0.5">{doc.summary}</p>
+                        <CardTitle className="text-[15px]">{doc.title}</CardTitle>
+                        <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{doc.summary}</p>
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-bold text-muted-foreground">
-                        Checklist Prosedur ({checkedCount}/{steps.length})
-                      </p>
-                      {steps.map((st) => (
-                        <label
-                          key={st.id}
-                          className="flex items-start gap-2.5 rounded-lg border border-border p-2 text-xs cursor-pointer hover:bg-muted/40"
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-0.5"
-                            checked={st.is_checked}
-                            disabled={!canWrite}
-                            onChange={async () => {
-                              const ctx = getAuthContext();
-                              if (!container || !ctx) return;
-                              await container.documents.toggleSopStep(ctx, st.id);
-                              bumpRevision();
-                            }}
-                          />
-                          <div>
-                            <p className={st.is_checked ? 'line-through text-muted-foreground font-semibold' : 'font-semibold'}>
-                              {st.step_number}. {st.title}
-                            </p>
-                            {st.instruction && st.instruction !== st.title && (
-                              <p className="text-[11px] text-muted-foreground">{st.instruction}</p>
-                            )}
-                          </div>
-                        </label>
-                      ))}
+                  <CardContent className="flex-1 flex flex-col justify-between space-y-3.5">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-muted-foreground tabular-nums">
+                          Checklist Prosedur ({checkedCount}/{steps.length})
+                        </span>
+                        <span className="text-[11px] font-bold text-[#137C66] dark:text-[#20A88A] tabular-nums">
+                          {pct}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                        <div
+                          className="h-full bg-[#137C66] dark:bg-[#20A88A] rounded-full transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="divide-y divide-border/70 rounded-lg bg-muted/25 px-2.5">
+                        {steps.map((st) => (
+                          <label
+                            key={st.id}
+                            className="flex items-start gap-2.5 py-2 text-xs cursor-pointer transition-colors hover:text-foreground"
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-3.5 w-3.5 rounded accent-[#137C66] dark:accent-[#20A88A] cursor-pointer shrink-0"
+                              checked={st.is_checked}
+                              disabled={!canWrite}
+                              onChange={async () => {
+                                const ctx = getAuthContext();
+                                if (!container || !ctx) return;
+                                await container.documents.toggleSopStep(ctx, st.id);
+                                bumpRevision();
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <p
+                                className={
+                                  st.is_checked
+                                    ? 'line-through text-muted-foreground font-semibold leading-snug'
+                                    : 'font-semibold text-foreground leading-snug'
+                                }
+                              >
+                                {st.step_number}. {st.title}
+                              </p>
+                              {st.instruction && st.instruction !== st.title && (
+                                <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                                  {st.instruction}
+                                </p>
+                              )}
+                            </div>
+                          </label>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">

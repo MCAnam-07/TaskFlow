@@ -234,20 +234,20 @@ export const ProcurementPage: React.FC = () => {
             {pos.map((po) => {
               const items = JSON.parse(po.items_json) as PurchaseLineItem[];
               return (
-                <Card key={po.id}>
+                <Card key={po.id} className="transition-colors hover:border-foreground/15">
                   <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm">{po.po_number}</span>
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-sm">{po.po_number}</span>
                         <Badge variant="navy">{po.supplier_name}</Badge>
                         <Badge variant={po.status === 'received' ? 'teal' : 'amber'}>{po.status}</Badge>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Tanggal: {formatDate(po.order_date)} • {items.map((i) => `${i.product_name} x${i.quantity}`).join(', ')}
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        Tanggal: {formatDate(po.order_date)} • {items.map((i) => `${i.product_name} ×${i.quantity}`).join(', ')}
                       </p>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-bold text-sm text-foreground">{formatRupiah(po.total_idr)}</span>
+                    <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+                      <span className="font-bold text-sm tabular-nums text-foreground">{formatRupiah(po.total_idr)}</span>
                       {po.status !== 'received' && po.status !== 'cancelled' && canReceive && (
                         <Button
                           size="sm"
@@ -284,15 +284,17 @@ export const ProcurementPage: React.FC = () => {
             <p className="text-xs text-muted-foreground text-center py-8">Belum ada Purchase Request.</p>
           ) : (
             prs.map((pr) => (
-              <Card key={pr.id}>
-                <CardContent className="p-4 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-sm">{pr.request_number} — {pr.title}</p>
-                    <p className="text-xs text-muted-foreground">
+              <Card key={pr.id} className="transition-colors hover:border-foreground/15">
+                <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm">
+                      <span className="font-mono">{pr.request_number}</span> — {pr.title}
+                    </p>
+                    <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
                       {pr.product_name} × {pr.quantity} • Est. {formatRupiah(pr.estimated_cost_idr)}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <Badge variant={pr.status === 'approved' ? 'teal' : 'amber'}>{pr.status}</Badge>
                     {pr.status === 'requested' && canWrite && (
                       <Button
@@ -316,30 +318,34 @@ export const ProcurementPage: React.FC = () => {
         </div>
       ) : tab === 'receipts' ? (
         <Card>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="p-4">
             {receipts.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">Belum ada riwayat penerimaan barang.</p>
             ) : (
-              receipts.map((gr) => (
-                <div key={gr.id} className="rounded-lg border border-border p-3 text-xs flex justify-between">
-                  <div>
-                    <p className="font-bold">{gr.receipt_number} — diterima oleh {gr.received_by_name}</p>
-                    <p className="text-muted-foreground">{gr.notes}</p>
+              <div className="divide-y divide-border">
+                {receipts.map((gr) => (
+                  <div key={gr.id} className="py-3 first:pt-0 last:pb-0 text-xs flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-bold text-foreground">
+                        <span className="font-mono">{gr.receipt_number}</span> — diterima oleh {gr.received_by_name}
+                      </p>
+                      {gr.notes && <p className="text-muted-foreground mt-0.5">{gr.notes}</p>}
+                    </div>
+                    <span className="text-muted-foreground tabular-nums shrink-0">{formatDate(gr.received_at)}</span>
                   </div>
-                  <span className="text-muted-foreground">{formatDate(gr.received_at)}</span>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </CardContent>
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {suppliers.map((s) => (
-            <Card key={s.id}>
+            <Card key={s.id} className="transition-colors hover:border-foreground/15">
               <CardContent className="p-4 space-y-1.5 text-xs">
-                <p className="font-bold text-sm">{s.name}</p>
+                <p className="font-bold text-sm text-foreground">{s.name}</p>
                 <p className="text-muted-foreground">PIC: {s.contact_person || '-'} • {s.phone || '-'}</p>
-                {s.address && <p className="text-muted-foreground">{s.address}</p>}
+                {s.address && <p className="text-muted-foreground leading-relaxed">{s.address}</p>}
               </CardContent>
             </Card>
           ))}

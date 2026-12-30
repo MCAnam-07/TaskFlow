@@ -220,11 +220,11 @@ export const SalesPage: React.FC = () => {
       ) : (
         <div className="space-y-3">
           {orders.map(({ order, items }) => (
-            <Card key={order.id}>
+            <Card key={order.id} className="transition-colors hover:border-foreground/15">
               <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-sm text-foreground">{order.order_number}</span>
+                    <span className="font-mono font-bold text-sm text-foreground">{order.order_number}</span>
                     <Badge variant="navy">{order.customer_name}</Badge>
                     <Badge variant={order.payment_status === 'paid' ? 'teal' : 'amber'}>
                       {order.payment_status === 'paid' ? 'Lunas' : order.payment_status === 'partial' ? 'DP/Sebagian' : 'Belum Bayar'}
@@ -235,24 +235,26 @@ export const SalesPage: React.FC = () => {
                       </Badge>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Tanggal: {formatDate(order.order_date)} • {items.map((i) => `${i.product_name} x${i.quantity}`).join(', ')}
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Tanggal: {formatDate(order.order_date)} • {items.map((i) => `${i.product_name} ×${i.quantity}`).join(', ')}
                   </p>
                   {order.processing_notes && (
                     <p className="text-xs text-muted-foreground">Catatan: {order.processing_notes}</p>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
-                  <div className="text-right">
-                    <p className="text-xs text-muted-foreground">Total</p>
-                    <p className="text-base font-bold text-[#20A88A]">{formatRupiah(order.total_idr)}</p>
+                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 shrink-0">
+                  <div className="lg:text-right">
+                    <p className="text-[11px] text-muted-foreground">Total</p>
+                    <p className="text-base font-bold tabular-nums text-[#137C66] dark:text-[#20A88A]">
+                      {formatRupiah(order.total_idr)}
+                    </p>
                   </div>
                   {canWrite ? (
                     <Select
                       aria-label={`Status pesanan ${order.order_number}`}
                       value={order.status}
-                      className="w-40 h-8 text-xs"
+                      className="w-40 h-8 sm:h-8 text-xs"
                       onChange={async (e) => {
                         const ctx = getAuthContext();
                         if (!container || !ctx) return;
